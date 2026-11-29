@@ -1611,6 +1611,26 @@ const messages = {
     ja: "Ctrl+Enter で送信、Enter で改行",
     en: "Ctrl+Enter to send, Enter for newline",
   },
+  "gs.safety": { ja: "セーフティ", en: "Safety" },
+  "gs.safetyEnable": { ja: "セーフティを有効にする", en: "Turn on safety" },
+  "gs.safetyOffHelp": {
+    ja: "許可したエージェントだけを一覧に表示し、チャットの NG ワードを黒塗りにする。このブラウザの表示だけが変わり、設定もこのブラウザに保存する。",
+    en: "Lists only the agents you allow and blacks out NG words in chats. Only changes what this browser shows, and is saved in this browser.",
+  },
+  "gs.safetyOnHelp": {
+    ja: "有効。許可するエージェントと NG ワードは、オフにすると表示・編集できる。",
+    en: "On. Turn it off to see or edit the allowed agents and NG words.",
+  },
+  "gs.safetyAgents": { ja: "許可するエージェント", en: "Allowed agents" },
+  "gs.safetyAgentsHelp": {
+    ja: "チェックしていないエージェントと、そのエージェントがいるスレッド・グループ DM は一覧に表示しない。外部エージェントがいるグループ DM も表示しない。",
+    en: "Unchecked agents are not listed, nor are the threads and group DMs they are in. Group DMs with an external agent are not listed either.",
+  },
+  "gs.safetyWords": { ja: "NG ワード", en: "NG words" },
+  "gs.safetyWordsHelp": {
+    ja: "1 行に 1 つ。大文字と小文字は区別しない。入力欄の文字と画像は黒塗りにしない。",
+    en: "One per line, ignoring case. Text in input boxes and images are not blacked out.",
+  },
   "gs.system": { ja: "システム", en: "System" },
   "gs.systemDesc": {
     ja: "サーバーをソースから再ビルドするか、稼働中のデーモンを再起動する。再起動は実行中のエージェントターンの完了を待ってから re-exec するので、少し時間がかかることがある。",

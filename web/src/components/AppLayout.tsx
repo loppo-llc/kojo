@@ -1,5 +1,6 @@
 import { Outlet, useLocation } from "react-router";
 import { Dashboard } from "./Dashboard";
+import { Redacted } from "./Redacted";
 import { Wordmark } from "./ui/Wordmark";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useT } from "../lib/i18n";
@@ -48,18 +49,22 @@ export function AppLayout() {
   } else if (location.pathname === "/settings") {
     detailKey = "settings";
   }
+  const isChat = (m?.[1] === "agents" && m[2] !== "new") || m?.[1] === "groupdms";
 
   return (
     <div className="h-full bg-app lg:grid lg:grid-cols-[360px_minmax(0,1fr)] lg:grid-rows-1">
       {showSidebar && (
         <aside className="h-full min-w-0 lg:min-h-0 lg:overflow-y-auto lg:border-r lg:border-hairline">
-          <Dashboard variant="sidebar" />
+          {/* Rows preview the last message. */}
+          <Redacted className="h-full">
+            <Dashboard variant="sidebar" />
+          </Redacted>
         </aside>
       )}
       <main className={`h-full min-h-0 min-w-0 ${isIndex ? "hidden lg:block" : ""}`}>
-        <div key={detailKey} className="h-full min-h-0">
+        <Redacted key={detailKey} disabled={!isChat} className="h-full min-h-0">
           <Outlet />
-        </div>
+        </Redacted>
       </main>
     </div>
   );

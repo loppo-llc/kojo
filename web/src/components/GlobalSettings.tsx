@@ -7,6 +7,7 @@ import { ExternalAgentsSection } from "./globalsettings/ExternalAgentsSection";
 import { ExtensionsSection } from "./globalsettings/ExtensionsSection";
 import { PeersSection } from "./globalsettings/PeersSection";
 import { PersonaTemplatesSection } from "./globalsettings/PersonaTemplatesSection";
+import { SafetySection } from "./globalsettings/SafetySection";
 import { SystemSection } from "./globalsettings/SystemSection";
 import { useEmbeddingModel } from "./globalsettings/useEmbeddingModel";
 import { useGeminiApiKey } from "./globalsettings/useGeminiApiKey";
@@ -76,6 +77,7 @@ export function GlobalSettings() {
           setError={setError}
           flashSuccess={flashSuccess}
         />
+        <SafetySection setError={setError} />
         <PersonaTemplatesSection setError={setError} flashSuccess={flashSuccess} />
 
         <ExtensionsSection setError={setError} flashSuccess={flashSuccess} />

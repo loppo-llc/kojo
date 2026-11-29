@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { Dashboard } from "./Dashboard";
+import { setSafety } from "../lib/safety";
 
 const mocks = vi.hoisted(() => ({
   groupList: vi.fn(),
@@ -383,5 +384,42 @@ describe("Dashboard agent attention", () => {
     renderDashboard("/agents/ag_page");
     expect(await screen.findByText("Wants you")).toBeInTheDocument();
     expect(mocks.clearAttention).not.toHaveBeenCalled();
+  });
+});
+
+describe("Dashboard safety", () => {
+  afterEach(() => setSafety({ enabled: false, allowedAgentIds: [], ngWords: "" }));
+
+  it("lists only allowed agents and rooms made up of them", async () => {
+    mocks.agentList.mockResolvedValue(
+      [["ag_a", "Alice"], ["ag_b", "Bob"], ["ag_c", "Carol"]].map(([id, name]) => ({
+        id,
+        name,
+        tool: "claude",
+        createdAt: "2026-06-15T00:00:00Z",
+        updatedAt: "2026-06-15T00:00:00Z",
+      })),
+    );
+    mocks.groupList.mockResolvedValue([
+      room({ id: "g1", name: "Open room" }),
+      room({
+        id: "g2",
+        name: "Hidden room",
+        members: [
+          { agentId: "ag_a", agentName: "Alice" },
+          { agentId: "ag_c", agentName: "Carol" },
+        ],
+      }),
+    ]);
+    setSafety({ enabled: true, allowedAgentIds: ["ag_a", "ag_b"] });
+    renderDashboard();
+    expect(await screen.findByText("Open room")).toBeInTheDocument();
+    expect((await screen.findAllByText("Bob")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Hidden room")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Carol/)).not.toBeInTheDocument();
+
+    act(() => setSafety({ enabled: false }));
+    expect(screen.getByText("Hidden room")).toBeInTheDocument();
+    expect(screen.getAllByText(/Carol/).length).toBeGreaterThan(0);
   });
 });

@@ -11,6 +11,7 @@ import { useCollapsedSet } from "../hooks/useCollapsedSet";
 import { errMsg } from "../lib/utils";
 import { supportsAutoEffort, supportsEffort } from "../lib/toolModels";
 import { useT } from "../lib/i18n";
+import { useSafety } from "../lib/safety";
 import { Header } from "./ui/Header";
 import { Lamp, type LampState } from "./ui/Lamp";
 import { Chip } from "./ui/Chip";
@@ -106,8 +107,8 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
   const rowEdge = (active: boolean) =>
     sidebar ? (active ? " lg:border-l-2 lg:border-copper lg:bg-hover" : " lg:border-l-2 lg:border-l-transparent") : "";
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
-  const [agents, setAgents] = useState<AgentInfo[]>([]);
-  const [groupDMs, setGroupDMs] = useState<GroupDMInfo[]>([]);
+  const [allAgents, setAgents] = useState<AgentInfo[]>([]);
+  const [allGroupDMs, setGroupDMs] = useState<GroupDMInfo[]>([]);
   const [unreadByRoom, setUnreadByRoom] = useState<Map<string, UnreadInfo>>(new Map());
   const [cronPaused, setCronPaused] = useState(false);
   const [showCreateGroupDialog, setShowCreateGroupDialog] = useState(false);
@@ -400,6 +401,13 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
     return () => clearInterval(interval);
   }, []);
 
+  // Rooms show their members' names, so one hidden member hides the room.
+  const safety = useSafety();
+  const isListed = (agentId: string) => !safety.enabled || safety.allowedAgentIds.includes(agentId);
+  const agents = allAgents.filter((a) => isListed(a.id));
+  const groupDMs = allGroupDMs.filter((g) => g.members.every((m) => isListed(m.agentId)));
+  const listedExternalAgents = externalAgents.filter((a) => isListed(a.id));
+
   const groups = groupSessions(sessions);
   const sortedRooms = [...groupDMs].sort((a, b) => {
     const diff = new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
@@ -545,7 +553,7 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
   });
   const selectedNewGroupMembers = [
     ...sortedAgents.filter((a) => newGroupMemberIds.has(a.id)),
-    ...externalAgents.filter((a) => newGroupMemberIds.has(a.id)),
+    ...listedExternalAgents.filter((a) => newGroupMemberIds.has(a.id)),
   ];
 
   const resetCreateGroupForm = () => {
@@ -1149,11 +1157,11 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
                     );
                   })}
                 </div>
-                {externalAgents.length > 0 && (
+                {listedExternalAgents.length > 0 && (
                   <>
                     <div className="mb-2 mt-3 text-xs text-ink-dim">{t("xa.pickerSection")}</div>
                     <div className="space-y-1.5">
-                      {externalAgents.map((xa) => {
+                      {listedExternalAgents.map((xa) => {
                         const checked = newGroupMemberIds.has(xa.id);
                         return (
                           <label

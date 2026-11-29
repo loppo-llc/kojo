@@ -99,6 +99,12 @@ html, body, #root {
   background: #737373 !important;
 }
 
+/* ── Safety: blacked-out NG words (lib/redact.ts) ── */
+::highlight(kojo-redacted) {
+  color: #000;
+  background-color: #000;
+}
+
 /* ── Markdown content styling ── */
 /*
  * overflow-wrap:anywhere (vs overflow-wrap:break-word, which is what
