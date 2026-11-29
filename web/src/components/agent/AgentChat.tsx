@@ -658,7 +658,7 @@ export function AgentChat() {
     }).catch(console.error);
   }, [id]);
 
-  const { connected, sendMessage, abort } = useAgentWebSocket({
+  const { connected, sendMessage, abort, flushEvents } = useAgentWebSocket({
     agentId: id!,
     onEvent,
     onConnected: refreshTranscript,
@@ -668,6 +668,7 @@ export function AgentChat() {
   const handleAbort = useCallback(() => {
     // Commit partial content immediately so it survives even if the
     // server's "done" event is lost (e.g. WebSocket disconnect).
+    flushEvents();
     const text = liveStreamTextRef.current;
     const thinking = liveStreamThinkingRef.current;
     const tools = liveStreamToolsRef.current;
@@ -690,7 +691,7 @@ export function AgentChat() {
 
     resetStream();
     abort();
-  }, [abort, resetStream]);
+  }, [abort, flushEvents, resetStream]);
 
   // handleSteer injects the composer text into the currently running turn
   // instead of starting a new one. Renders optimistically like a normal

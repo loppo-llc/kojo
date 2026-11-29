@@ -1,5 +1,6 @@
-import { useEffect, useRef, useCallback, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useCallback, useState } from "react";
 import type { AgentMessageAttachment, ChatEvent } from "../lib/agentApi";
+import { createEventBatcher, type EventBatcher } from "../lib/eventBatcher";
 import { wsUrl } from "../lib/utils";
 import { checkServerVersion } from "../lib/versionCheck";
 
@@ -28,15 +29,25 @@ export function useAgentWebSocket({
   const activeRef = useRef(true);
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
+  // Every path that ends a socket flushes before reporting the disconnect,
+  // so its last events are applied first; unmounting or switching agents
+  // discards, so they can't reach another agent's chat.
+  const batcherRef = useRef<EventBatcher<ChatEvent>>(null);
+  batcherRef.current ??= createEventBatcher<ChatEvent>((event) => onEventRef.current(event));
+  const batcher = batcherRef.current;
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
   const onDisconnectRef = useRef(onDisconnect);
   onDisconnectRef.current = onDisconnect;
 
+  // Whether this connection has shown a turn start and not yet end.
+  const inTurnRef = useRef(false);
+
   const connect = useCallback(() => {
     if (!activeRef.current) return;
 
     const ws = new WebSocket(wsUrl(`/api/v1/agents/${agentId}/ws`));
+    inTurnRef.current = false;
 
     ws.onopen = () => {
       if (wsRef.current !== ws) return;
@@ -67,7 +78,16 @@ export function useAgentWebSocket({
         // lacking this branch fall through to onEvent, whose switch has no
         // default case and ignores the unknown "ping" type harmlessly.)
         if ((event.type as string) === "ping") return;
-        onEventRef.current(event);
+        batcher.push(event);
+        // Neither end of a turn is delayed. Whether input starts a turn or
+        // steers one depends on its start, and what follows it (a new turn,
+        // an abort, auto-played speech) on its end. Later "thinking"
+        // statuses change nothing and come too often to flush on.
+        const ended = event.type === "done" || event.type === "error";
+        const started = event.type === "status" && event.status === "thinking" && !inTurnRef.current;
+        if (ended) inTurnRef.current = false;
+        else if (started) inTurnRef.current = true;
+        if (ended || started) batcher.flush();
       } catch {
         // ignore
       }
@@ -76,6 +96,7 @@ export function useAgentWebSocket({
     ws.onclose = () => {
       if (wsRef.current !== ws) return;
       if (!activeRef.current) return;
+      batcher.flush();
       setConnected(false);
       onDisconnectRef.current?.();
       const delay = Math.min(backoffRef.current, 30000);
@@ -88,7 +109,11 @@ export function useAgentWebSocket({
     };
 
     wsRef.current = ws;
-  }, [agentId]);
+  }, [agentId, batcher]);
+
+  // A layout effect: its cleanup runs in the commit that switches agents,
+  // before a timer could hand the old agent's events to the new onEvent.
+  useLayoutEffect(() => () => batcher.discard(), [agentId, batcher]);
 
   useEffect(() => {
     activeRef.current = true;
@@ -111,6 +136,7 @@ export function useAgentWebSocket({
     // fire-and-forget the close, and connect immediately.
     const forceReconnect = () => {
       if (reconnectRef.current) clearTimeout(reconnectRef.current);
+      batcher.flush();
       setConnected(false);
       onDisconnectRef.current?.();
       const ws = wsRef.current;
@@ -216,7 +242,7 @@ export function useAgentWebSocket({
         wsRef.current = null;
       }
     };
-  }, [connect]);
+  }, [connect, batcher]);
 
   // Returns true when the frame was actually handed to an OPEN socket —
   // callers that MUST NOT silently drop text (steer fallbacks) check this.
@@ -251,5 +277,5 @@ export function useAgentWebSocket({
     return false;
   }, []);
 
-  return { connected, sendMessage, abort, steer };
+  return { connected, sendMessage, abort, steer, flushEvents: batcher.flush };
 }
