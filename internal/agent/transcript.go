@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/loppo-llc/kojo/internal/store"
@@ -244,6 +246,39 @@ func loadMessagesPaginatedCtx(ctx context.Context, agentID string, limit int, be
 		out[len(recs)-1-i] = m
 	}
 	return out, hasMore, nil
+}
+
+// loadMessagesMentioningToolUse returns, oldest-first, those of the last limit
+// messages whose tool uses contain toolUseID anywhere. Tool uses run to
+// megabytes per message, so only these are decoded; callers still have to
+// check where the id sits.
+func loadMessagesMentioningToolUse(agentID, toolUseID string, limit int) ([]*Message, error) {
+	db := getGlobalStore()
+	if db == nil {
+		return nil, errStoreNotReady
+	}
+	needle, err := json.Marshal(toolUseID)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := transcriptCtx()
+	defer cancel()
+	recs, err := db.ListMessages(ctx, agentID, store.MessageListOptions{Order: "desc", Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	var out []*Message
+	for _, rec := range slices.Backward(recs) {
+		if !bytes.Contains(rec.ToolUses, needle) {
+			continue
+		}
+		m, err := recordToMessage(rec)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
 }
 
 // updateMessageContent replaces the content of the message with the given

@@ -224,7 +224,7 @@ func TestChildTranscriptAPIErrorIsDiagnosticNotProse(t *testing.T) {
 	for _, flag := range []string{"isApiErrorMessage", "is_api_error_message"} {
 		var logs bytes.Buffer
 		line := strings.Replace(diagnosticAssistant(t, ""), "isApiErrorMessage", flag, 1)
-		events, children := subagentEventsFromLine([]byte(line), "task-child", slog.New(slog.NewTextHandler(&logs, nil)))
+		events, children, _ := subagentEventsFromLine([]byte(line), "task-child", slog.New(slog.NewTextHandler(&logs, nil)))
 		if len(events) != 0 || len(children) != 0 || !strings.Contains(logs.String(), "req_test123") || !strings.Contains(logs.String(), "task-child") {
 			t.Fatalf("child diagnostic leaked or correlation lost: %v %v %s", events, children, logs.String())
 		}
