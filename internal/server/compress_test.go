@@ -136,12 +136,12 @@ func TestStaticGzip(t *testing.T) {
 		}
 	}
 
-	// SPA fallback -> gzipped index.html with no-cache.
+	// SPA fallback -> gzipped index.html, never stored.
 	r = httptest.NewRequest("GET", "/agents/foo", nil)
 	r.Header.Set("Accept-Encoding", "gzip")
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
-	if w.Header().Get("Content-Encoding") != "gzip" || w.Header().Get("Cache-Control") != "no-cache" {
+	if w.Header().Get("Content-Encoding") != "gzip" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("spa fallback: ce=%q cc=%q", w.Header().Get("Content-Encoding"), w.Header().Get("Cache-Control"))
 	}
 	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {

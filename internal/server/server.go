@@ -1300,6 +1300,14 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	}
 }
 
+// htmlCacheControl keeps index.html out of the browser's cache altogether.
+// no-cache is not enough: going back, or restoring a tab the browser had
+// discarded, reuses a stored page without revalidating it. That runs the
+// bundle of an older kojo, and the UI then asks for a reload although the
+// server was not updated. Every route stores its own copy of the page, so
+// reloading one does not fix the others.
+const htmlCacheControl = "no-store"
+
 func (s *Server) registerStaticFiles(mux *http.ServeMux, staticFS fs.FS) {
 	fileServer := http.FileServer(http.FS(staticFS))
 	gzCache := newStaticGzipCache(staticFS)
@@ -1314,6 +1322,8 @@ func (s *Server) registerStaticFiles(mux *http.ServeMux, staticFS fs.FS) {
 		if _, err := fs.Stat(staticFS, path); err == nil {
 			if strings.HasPrefix(r.URL.Path, "/assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if path == "index.html" {
+				w.Header().Set("Cache-Control", htmlCacheControl)
 			} else {
 				w.Header().Set("Cache-Control", "no-cache")
 			}
@@ -1327,7 +1337,7 @@ func (s *Server) registerStaticFiles(mux *http.ServeMux, staticFS fs.FS) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", htmlCacheControl)
 		if gzCache.serve(w, r, "index.html") {
 			return
 		}

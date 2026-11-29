@@ -151,6 +151,10 @@ type peerWSForward struct {
 	// consumed the response).
 	onAcceptErr func(err error)
 
+	// mapFirst, if set, rewrites the first target → client frame (the
+	// handshake, for endpoints that send one).
+	mapFirst func(data []byte) []byte
+
 	// onClosed runs after both directions finish (per-site debug log).
 	onClosed func()
 }
@@ -219,8 +223,8 @@ func (s *Server) forwardWebSocketToPeer(w http.ResponseWriter, r *http.Request, 
 	defer cancel()
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); defer cancel(); copyWS(ctx, clientConn, targetConn) }()
-	go func() { defer wg.Done(); defer cancel(); copyWS(ctx, targetConn, clientConn) }()
+	go func() { defer wg.Done(); defer cancel(); copyWS(ctx, clientConn, targetConn, nil) }()
+	go func() { defer wg.Done(); defer cancel(); copyWS(ctx, targetConn, clientConn, o.mapFirst) }()
 	wg.Wait()
 
 	if o.onClosed != nil {

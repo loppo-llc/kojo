@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -129,11 +130,30 @@ func (s *Server) proxyAgentWebSocket(w http.ResponseWriter, r *http.Request, age
 			s.logger.Error("agent ws proxy: accept inbound failed",
 				"agent", agentID, "err", err)
 		},
+		mapFirst: s.localizeConnected,
 		onClosed: func() {
 			s.logger.Debug("agent ws proxy: closed",
 				"agent", agentID, "target", targetDeviceID)
 		},
 	})
+}
+
+// localizeConnected replaces a holder's "connected" handshake with this
+// server's own. The UI compares that version with its bundle's to decide
+// whether to offer a reload, and the bundle comes from this server: the
+// holder's version would raise a prompt no reload could clear.
+func (s *Server) localizeConnected(data []byte) []byte {
+	var msg struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(data, &msg) != nil || msg.Type != "connected" {
+		return data
+	}
+	out, err := json.Marshal(agentConnectedMsg(s.version))
+	if err != nil {
+		return data
+	}
+	return out
 }
 
 // fencingAllowsAgentWrite returns true when the local peer is
@@ -168,12 +188,17 @@ func (s *Server) fencingAllowsAgentWrite(ctx context.Context, agentID string) bo
 // copyWS forwards frames src → dst until either side returns an
 // error. Preserves the original frame type (binary vs text) so
 // JSON frames the local handler emits round-trip identically.
-func copyWS(ctx context.Context, src, dst *websocket.Conn) {
+// mapFirst, if non-nil, rewrites the first frame.
+func copyWS(ctx context.Context, src, dst *websocket.Conn, mapFirst func([]byte) []byte) {
 	for {
 		typ, data, err := src.Read(ctx)
 		if err != nil {
 			_ = dst.Close(websocket.StatusNormalClosure, "peer closed")
 			return
+		}
+		if mapFirst != nil {
+			data = mapFirst(data)
+			mapFirst = nil
 		}
 		if err := dst.Write(ctx, typ, data); err != nil {
 			_ = src.Close(websocket.StatusNormalClosure, "peer closed")
