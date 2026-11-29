@@ -658,14 +658,14 @@ type Agent struct {
 	// POST /agents/{id}/attention when it wants the operator to look at
 	// this agent — the non-blocking counterpart to AwaitingAnswer: the
 	// turn does NOT wait for a human, it just highlights the row in the
-	// dashboard. Cleared when the operator opens the agent's chat (or
-	// explicitly via DELETE). Never persisted — stripped from
+	// dashboard. Cleared when the operator dismisses the toast in the
+	// agent's chat, or by the agent itself (both via DELETE). Never persisted — stripped from
 	// settings_json on Save and Load like Busy / AwaitingAnswer.
 	Attention bool `json:"attention,omitempty"`
 
 	// AttentionReason is the optional one-line note supplied with the
-	// raise, shown next to the highlight so the operator knows what the
-	// agent wants before opening the chat. Runtime-only, same lifecycle
+	// raise, shown next to the highlight and in the chat toast, so the
+	// operator knows what the agent wants. Runtime-only, same lifecycle
 	// as Attention.
 	AttentionReason string `json:"attentionReason,omitempty"`
 
@@ -909,7 +909,6 @@ const (
 	InjectionRecentConversation = "recent_conversation" // session-resume transcript fallback
 	InjectionPersonaAnchor      = "persona_anchor"      // persona anchor block appended after volatile context
 	InjectionCallUser           = "call_user"           // non-blocking "page the operator" contract
-	InjectionModelSwitchInfo    = "model_switch_info"   // model names + effort in the self model-switch notice turns
 )
 
 var validInjectionKeys = map[string]bool{
@@ -924,8 +923,10 @@ var validInjectionKeys = map[string]bool{
 	InjectionMemorySearch:       true,
 	InjectionRecentConversation: true,
 	InjectionPersonaAnchor:      true,
-	InjectionModelSwitchInfo:    true,
 	InjectionCallUser:           true,
+	// Removed toggle, accepted as a no-op: the settings form sends a stored
+	// list back whole, so rejecting the key would block every save.
+	"model_switch_info": true,
 }
 
 // ValidInjectionKey reports whether key is a known injection section.

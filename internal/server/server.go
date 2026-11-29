@@ -1159,11 +1159,12 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/agents/{id}/queued-messages/{qid}", s.handleCancelQueuedAgentMessage)
 	mux.HandleFunc("POST /api/v1/agents/{id}/steer", s.handleSteerAgent)
 	mux.HandleFunc("POST /api/v1/agents/{id}/answer", s.handleAnswerAgentQuestion)
-	// Agent-raised, non-blocking "look at me" page. POST raises (with an
-	// optional one-line reason), DELETE clears — the web UI clears
-	// whenever the operator has the agent's chat open.
 	mux.HandleFunc("GET /api/v1/agents/{id}/attach-cache", s.handleGetAgentAttachCache)
 	mux.HandleFunc("DELETE /api/v1/agents/{id}/attach-cache", s.handleDeleteAgentAttachCache)
+	// Agent-raised, non-blocking "look at me" page. POST raises (with an
+	// optional one-line reason), GET feeds the chat toast, DELETE clears
+	// (the operator dismissing the toast, or the agent retracting it).
+	mux.HandleFunc("GET /api/v1/agents/{id}/attention", s.handleGetAgentAttention)
 	mux.HandleFunc("POST /api/v1/agents/{id}/attention", s.handleRaiseAgentAttention)
 	mux.HandleFunc("DELETE /api/v1/agents/{id}/attention", s.handleClearAgentAttention)
 	mux.HandleFunc("PATCH /api/v1/agents/{id}/messages/{msgId}", s.handleUpdateMessage)

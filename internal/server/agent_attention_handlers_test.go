@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -97,8 +98,8 @@ func TestAttention_RaiseThenClear(t *testing.T) {
 	}
 }
 
-// TestAttention_ClearIsIdempotent — the UI clears on every chat open, so
-// "nothing was set" must be a 200 with cleared=false, not an error.
+// TestAttention_ClearIsIdempotent — another tab may have dismissed the
+// page already, so "nothing was set" must be a 200 with cleared=false, not an error.
 func TestAttention_ClearIsIdempotent(t *testing.T) {
 	srv, _, _, ag := newAttentionTestServer(t)
 
@@ -239,5 +240,43 @@ func TestAttention_LongReasonTruncated(t *testing.T) {
 	}
 	if !strings.HasSuffix(got.Reason, "…") {
 		t.Fatalf("expected ellipsis suffix, got %q", got.Reason)
+	}
+}
+
+// TestAttention_DismissKeepsNewerPage — dismissing the page shown in the
+// toast must not swallow one raised after it; the newer one is returned.
+func TestAttention_DismissKeepsNewerPage(t *testing.T) {
+	srv, _, _, ag := newAttentionTestServer(t)
+	owner := auth.Principal{Role: auth.RoleOwner}
+	call := func(h http.HandlerFunc, method, query string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/api/v1/agents/"+ag.ID+"/attention"+query, nil)
+		r.SetPathValue("id", ag.ID)
+		rr := httptest.NewRecorder()
+		h(rr, authedRequest(r, owner))
+		return rr
+	}
+	dismiss := func(at int64) attentionResponse {
+		return decodeAttention(t, call(srv.handleClearAgentAttention, http.MethodDelete, "?at="+strconv.FormatInt(at, 10)))
+	}
+
+	if got := decodeAttention(t, call(srv.handleGetAgentAttention, http.MethodGet, "")); got.Attention {
+		t.Fatalf("get before raise = %+v", got)
+	}
+	first := decodeAttention(t, postAttention(t, srv, ag.ID, `{"reason":"first"}`, owner))
+	second := decodeAttention(t, postAttention(t, srv, ag.ID, `{"reason":"second"}`, owner))
+	if second.At <= first.At {
+		t.Fatalf("re-raise reused the timestamp: %d then %d", first.At, second.At)
+	}
+	if got := dismiss(first.At); got.Cleared || !got.Attention || got.Reason != "second" || got.At != second.At {
+		t.Fatalf("stale dismiss = %+v", got)
+	}
+	if got := decodeAttention(t, call(srv.handleGetAgentAttention, http.MethodGet, "")); !got.Attention || got.At != second.At {
+		t.Fatalf("get after stale dismiss = %+v", got)
+	}
+	if got := dismiss(second.At); !got.Cleared || got.Attention {
+		t.Fatalf("dismiss = %+v", got)
+	}
+	if rr := call(srv.handleClearAgentAttention, http.MethodDelete, "?at=x"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("bad at: status = %d", rr.Code)
 	}
 }

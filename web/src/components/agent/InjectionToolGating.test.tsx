@@ -102,7 +102,6 @@ const LABELS: Record<ContextInjectionKey, string> = {
   recent_conversation: "Recent Conversation",
   persona_anchor: "Persona Anchor",
   call_user: "Call the User",
-  model_switch_info: "Model Switch Info",
 };
 
 const TOOL_ONLY = new Set<string>(TOOL_ONLY_INJECTION_KEYS);

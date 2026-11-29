@@ -27,6 +27,7 @@ import {
 } from "../chatComposer";
 import { ChatMessage, StreamingMessage } from "./ChatMessage";
 import { QueuedMessages } from "./QueuedMessages";
+import { AttentionToast } from "./AttentionToast";
 import { AgentAvatar } from "./AgentAvatar";
 import { Lamp } from "../ui/Lamp";
 import {
@@ -200,29 +201,6 @@ export function AgentChat() {
       setMessages(r.messages);
       setHasMore(r.hasMore);
     }).catch(console.error);
-  }, [id]);
-
-  // Looking at an agent's chat IS the acknowledgement of a page it
-  // raised, so retract it — on open, and again on a slow tick while the
-  // tab stays visible so a page raised WHILE the operator is already
-  // reading doesn't leave a stale highlight waiting on the dashboard.
-  // The DELETE is idempotent and cheap, so it fires unconditionally
-  // rather than costing a GET to find out whether anything was set. The
-  // dashboard clears too when it is mounted; on narrow screens the
-  // detail route unmounts the list, which is why this exists at all.
-  useEffect(() => {
-    if (!id) return;
-    const retract = () => {
-      if (document.visibilityState !== "visible") return;
-      agentApi.clearAttention(id).catch(() => {});
-    };
-    retract();
-    const interval = setInterval(retract, 15000);
-    document.addEventListener("visibilitychange", retract);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", retract);
-    };
   }, [id]);
 
   // §3.7 device-switch: when the agent's runtime lives on a remote
@@ -1112,6 +1090,11 @@ export function AgentChat() {
           </svg>
         </button>
       </header>
+
+      {/* Zero-height anchor: the toast overlays the top of the transcript. */}
+      <div className="relative z-30 h-0 shrink-0">
+        <AttentionToast key={agent.id} agentId={agent.id} />
+      </div>
 
       {/* Messages */}
       {/* `relative`: absolutely positioned descendants must be clipped here,

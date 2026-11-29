@@ -35,7 +35,7 @@ func truncateAttentionReason(reason string) string {
 // RaiseAttention flags agentID as wanting the operator's eyes and fires
 // OnAttentionRaised. Unlike AskUserQuestion this does NOT block the turn:
 // the agent keeps running, the dashboard just highlights the row until
-// the operator opens the chat.
+// the operator dismisses the page in the chat.
 //
 // Every call is a distinct page, so re-raising while a page is already
 // outstanding refreshes the reason/timestamp AND re-notifies — the agent
@@ -54,6 +54,11 @@ func (m *Manager) RaiseAttention(agentID, reason string) (string, time.Time) {
 	if m.attention == nil {
 		m.attention = make(map[string]attentionEntry)
 	}
+	// The millisecond timestamp identifies the page for ClearAttentionAt,
+	// so a re-raise must never reuse the outstanding one's.
+	if prev, ok := m.attention[agentID]; ok && now.UnixMilli() <= prev.at.UnixMilli() {
+		now = prev.at.Add(time.Millisecond)
+	}
 	m.attention[agentID] = attentionEntry{reason: reason, at: now}
 	m.busyMu.Unlock()
 	if m.OnAttentionRaised != nil {
@@ -65,14 +70,27 @@ func (m *Manager) RaiseAttention(agentID, reason string) (string, time.Time) {
 }
 
 // ClearAttention drops any outstanding page for agentID and reports
-// whether one was actually cleared. Idempotent — the dashboard clears on
-// every chat open, so the common case is "nothing to clear".
+// whether one was actually cleared. Idempotent.
 func (m *Manager) ClearAttention(agentID string) bool {
 	m.busyMu.Lock()
 	_, had := m.attention[agentID]
 	delete(m.attention, agentID)
 	m.busyMu.Unlock()
 	return had
+}
+
+// ClearAttentionAt drops agentID's page only while it is still the one
+// raised at atMillis, so dismissing a page never swallows a newer one the
+// operator has not seen yet. It reports whether the page was cleared.
+func (m *Manager) ClearAttentionAt(agentID string, atMillis int64) bool {
+	m.busyMu.Lock()
+	defer m.busyMu.Unlock()
+	e, ok := m.attention[agentID]
+	if !ok || e.at.UnixMilli() != atMillis {
+		return false
+	}
+	delete(m.attention, agentID)
+	return true
 }
 
 // AttentionFor returns the outstanding page for agentID, if any.

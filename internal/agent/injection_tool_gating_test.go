@@ -113,8 +113,7 @@ func TestInjectionToolGating_MatchesWebToolOnlyList(t *testing.T) {
 		InjectionMemorySearch:       true,
 		InjectionRecentConversation: true,
 		InjectionPersonaAnchor:      true,
-		// Wake-turn wording only; never part of the system prompt.
-		InjectionModelSwitchInfo: true,
+		"model_switch_info":         true, // removed toggle, accepted no-op
 	}
 	var unexpected []string
 	for _, key := range inertForBare {

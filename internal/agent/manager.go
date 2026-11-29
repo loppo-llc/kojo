@@ -236,8 +236,9 @@ type Manager struct {
 
 	// attention tracks agent-raised, non-blocking "look at me" pages,
 	// keyed by agentID. Set by RaiseAttention (POST /attention), cleared
-	// by ClearAttention (the operator opening the agent's chat, or an
-	// explicit DELETE). Folded into Agent.Attention* by List/Get.
+	// by ClearAttention / ClearAttentionAt (the operator dismissing the
+	// toast in the agent's chat, or the agent retracting it). Folded into
+	// Agent.Attention* by List; GET /attention reads it directly.
 	// Guarded by busyMu, same as pendingQuestions.
 	attention map[string]attentionEntry
 

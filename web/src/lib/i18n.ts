@@ -554,14 +554,6 @@ const messages = {
     ja: "待機せずに操作者を呼ぶ API の手順 (一覧を強調表示)",
     en: "How to page the operator without waiting (highlights the row)",
   },
-  "settings.inj.model_switch_info.label": {
-    ja: "モデル切替情報",
-    en: "Model Switch Info",
-  },
-  "settings.inj.model_switch_info.desc": {
-    ja: "自己モデル切替後の自動ターンにモデル名とエフォートを含める",
-    en: "Model names and effort in the auto turn after a self model switch",
-  },
 
   // ── AgentSettings: card titles / descriptions ──
   "settings.card.identity.desc": {
@@ -1009,6 +1001,10 @@ const messages = {
   "skips.summary": {
     ja: "転移時にスキップされたファイル: {count}件",
     en: "Files skipped during transfer: {count}",
+  },
+  "chat.attentionDismissFailed": {
+    ja: "呼び出しを閉じられませんでした",
+    en: "Could not dismiss the call",
   },
   "skips.dismissFailed": {
     ja: "警告を閉じられませんでした",

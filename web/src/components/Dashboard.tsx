@@ -314,27 +314,6 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
     return () => clearInterval(interval);
   }, []);
 
-  // An agent-raised page clears as soon as the operator is looking at that
-  // agent — including a page raised WHILE the chat is already open (the
-  // next poll surfaces it here and it's retracted immediately). The local
-  // state is cleared optimistically so the row never flashes highlighted
-  // between the DELETE and the following poll. Errors are swallowed: a
-  // failed clear just leaves the highlight up until the next attempt.
-  // AgentChat clears on open too — on narrow screens the detail route
-  // unmounts this list entirely, so it cannot be the only clearer.
-  useEffect(() => {
-    if (!activeAgentId) return;
-    if (!agents.some((a) => a.id === activeAgentId && a.attention)) return;
-    setAgents((prev) =>
-      prev.map((a) =>
-        a.id === activeAgentId
-          ? { ...a, attention: false, attentionReason: undefined, attentionAt: undefined }
-          : a,
-      ),
-    );
-    agentApi.clearAttention(activeAgentId).catch(() => {});
-  }, [agents, activeAgentId]);
-
   useEffect(() => {
     // Unread counts piggyback on the existing 5s room-list poll (no extra
     // timer). Per-room GET /unread?after=<localStorage lastRead>; failures

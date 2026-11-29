@@ -376,23 +376,12 @@ describe("Dashboard agent attention", () => {
     expect(names).toEqual(["Asking", "Paged", "Busy", "Idle"]);
   });
 
-  it("clears the page when the operator is looking at that agent's chat", async () => {
+  it("keeps the badge while the agent's chat is open", async () => {
     mocks.agentList.mockResolvedValue([
       agent({ id: "ag_page", name: "Paged", attention: true, attentionReason: "見て" }),
     ]);
     renderDashboard("/agents/ag_page");
-    await waitFor(() => expect(mocks.clearAttention).toHaveBeenCalledWith("ag_page"));
-    // Optimistic local clear: the badge disappears without waiting for a poll.
-    await waitFor(() => expect(screen.queryByText("Wants you")).not.toBeInTheDocument());
-  });
-
-  it("does not clear a page for an agent the operator is not viewing", async () => {
-    mocks.agentList.mockResolvedValue([
-      agent({ id: "ag_page", name: "Paged", attention: true }),
-      agent({ id: "ag_open", name: "Open" }),
-    ]);
-    renderDashboard("/agents/ag_open");
-    await screen.findByText("Wants you");
+    expect(await screen.findByText("Wants you")).toBeInTheDocument();
     expect(mocks.clearAttention).not.toHaveBeenCalled();
   });
 });

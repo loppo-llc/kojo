@@ -194,7 +194,7 @@ export interface AgentInfo {
   // attention is a runtime-only flag the agent raises for itself via
   // POST /agents/{id}/attention — the non-blocking counterpart to
   // awaitingAnswer. The turn keeps running; the dashboard just highlights
-  // the row until the operator opens the chat (which clears it).
+  // the row until the operator dismisses the toast in the chat.
   attention?: boolean;
   // attentionReason is the optional one-line note supplied with the
   // raise, rendered next to the highlight. Empty when the agent paged
@@ -221,9 +221,15 @@ export function isTurnErrorPreview(m?: { role: string; content: string }): boole
   return !!m && m.role === "system" && m.content.startsWith(TURN_ERROR_PREFIX);
 }
 
-// CONTEXT_INJECTION_KEYS mirrors the server-side allowlist for
-// disabledInjections. Unknown keys are rejected by the server with 400,
-// so this list must stay in sync with the backend's validation.
+// AttentionState is the outstanding page of one agent. `at` (unix millis)
+// identifies it; `cleared` is only meaningful on DELETE.
+export interface AttentionState {
+  attention: boolean;
+  reason?: string;
+  at?: number;
+  cleared: boolean;
+}
+
 // AttachCacheResult is returned by both getAttachCache and clearAttachCache.
 // On GET, `deleted` is the number of blobs currently held (nothing has been
 // deleted yet) and `bytes` their total size; on DELETE both describe what the
@@ -234,6 +240,11 @@ export interface AttachCacheResult {
   failed?: number;
 }
 
+// CONTEXT_INJECTION_KEYS mirrors the server-side allowlist for
+// disabledInjections. Unknown keys are rejected by the server with 400,
+// so this list must stay in sync with the backend's validation.
+// Exception: the server also accepts the retired "model_switch_info" as a
+// no-op for agents that stored it; it has no toggle here.
 export const CONTEXT_INJECTION_KEYS = [
   "user_context",
   "memory_md",
@@ -246,7 +257,6 @@ export const CONTEXT_INJECTION_KEYS = [
   "recent_conversation",
   "persona_anchor",
   "call_user",
-  "model_switch_info",
 ] as const;
 
 export type ContextInjectionKey = (typeof CONTEXT_INJECTION_KEYS)[number];
@@ -868,18 +878,20 @@ export const agentApi = {
   // agent normally calls this itself over HTTP; the UI ships it for
   // completeness/tests. Non-blocking — nothing waits on the operator.
   raiseAttention: (agentId: string, reason = "") =>
-    post<{ attention: boolean; reason?: string; at?: number }>(
+    post<AttentionState>(
       `/api/v1/agents/${agentId}/attention`,
       { reason },
     ),
 
-  // clearAttention retracts the page. Idempotent — the chat view calls
-  // it on every open, so "nothing was set" is the normal outcome and is
-  // reported as cleared=false rather than an error.
-  clearAttention: (agentId: string) =>
-    del<{ attention: boolean; cleared?: boolean }>(
-      `/api/v1/agents/${agentId}/attention`,
-    ),
+  // getAttention reads the outstanding page for the chat toast. For an
+  // agent on another device the hub proxies this to the holder.
+  getAttention: (agentId: string) =>
+    get<AttentionState>(`/api/v1/agents/${agentId}/attention`),
+
+  // clearAttention dismisses the page raised at `at`. If a newer page
+  // replaced it, that one stays up and is returned.
+  clearAttention: (agentId: string, at: number) =>
+    del<AttentionState>(`/api/v1/agents/${agentId}/attention?at=${at}`),
 
   // Dismisses the latest transfer-loss notice. A later transfer that skips
   // files writes a fresh notice, so this is an acknowledgement rather than a

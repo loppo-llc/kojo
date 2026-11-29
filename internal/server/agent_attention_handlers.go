@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/loppo-llc/kojo/internal/auth"
 )
@@ -21,15 +22,15 @@ type attentionRequest struct {
 	Reason string `json:"reason"`
 }
 
-// attentionResponse is returned by both POST and DELETE so a client
+// attentionResponse is returned by GET, POST and DELETE so a client
 // always learns the resulting state without a follow-up GET.
 type attentionResponse struct {
 	Attention bool   `json:"attention"`
 	Reason    string `json:"reason,omitempty"`
 	At        int64  `json:"at,omitempty"`
 	// Cleared is only meaningful on DELETE: false means there was no
-	// outstanding page (the dashboard clears on every chat open, so
-	// that's the common case). Deliberately NOT omitempty — "there was
+	// outstanding page, or that it was not the one named by ?at=.
+	// Deliberately NOT omitempty — "there was
 	// nothing to clear" is the interesting answer, and omitting it would
 	// make it indistinguishable from an older server that never sent the
 	// field.
@@ -68,7 +69,7 @@ func readOptionalJSONBody(w http.ResponseWriter, r *http.Request, capBytes int64
 //
 // The non-blocking counterpart to AskUserQuestion: the agent flags itself
 // as wanting the operator's eyes and keeps running. The dashboard row
-// highlights until the operator opens the chat. Self-scoped for agent
+// highlights until the operator dismisses the page. Self-scoped for agent
 // tokens (an agent may only page on its own behalf); owner and peer
 // principals may raise for any agent.
 func (s *Server) handleRaiseAgentAttention(w http.ResponseWriter, r *http.Request) {
@@ -94,11 +95,39 @@ func (s *Server) handleRaiseAgentAttention(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+// currentAttention snapshots the outstanding page for a response body.
+func (s *Server) currentAttention(id string) attentionResponse {
+	raised, reason, at := s.agents.AttentionFor(id)
+	if !raised {
+		return attentionResponse{}
+	}
+	return attentionResponse{Attention: true, Reason: reason, At: at.UnixMilli()}
+}
+
+// handleGetAgentAttention GET /api/v1/agents/{id}/attention
+//
+// Polled by the chat view for its toast. It is a separate route because
+// the hub proxies it to the holder, where a switched agent's pages live.
+// Agent tokens are refused by the route policy: agents must not poll.
+func (s *Server) handleGetAgentAttention(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := s.agents.Get(id); !ok {
+		writeError(w, http.StatusNotFound, "not_found", "agent not found: "+id)
+		return
+	}
+	if !auth.FromContext(r.Context()).CanMutateSelf(id) {
+		writeError(w, http.StatusForbidden, "forbidden", "cannot read this agent's attention state")
+		return
+	}
+	writeJSONResponse(w, http.StatusOK, s.currentAttention(id))
+}
+
 // handleClearAgentAttention DELETE /api/v1/agents/{id}/attention
 //
-// Idempotent. Called by the web UI whenever the operator has the agent's
-// chat open, and available to the agent itself so it can retract a page
-// it no longer needs.
+// Idempotent. Called when the operator dismisses the toast in the agent's
+// chat, and available to the agent itself so it can retract a page it no
+// longer needs. With ?at=<unix millis> only the page raised at that time
+// is cleared: a newer one stays up and comes back in the response.
 func (s *Server) handleClearAgentAttention(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if _, ok := s.agents.Get(id); !ok {
@@ -110,6 +139,19 @@ func (s *Server) handleClearAgentAttention(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusForbidden, "forbidden", "agents may only clear their own attention flag")
 		return
 	}
-	cleared := s.agents.ClearAttention(id)
-	writeJSONResponse(w, http.StatusOK, attentionResponse{Attention: false, Cleared: cleared})
+	raw := r.URL.Query().Get("at")
+	if raw == "" {
+		cleared := s.agents.ClearAttention(id)
+		writeJSONResponse(w, http.StatusOK, attentionResponse{Cleared: cleared})
+		return
+	}
+	at, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "at must be unix milliseconds")
+		return
+	}
+	cleared := s.agents.ClearAttentionAt(id, at)
+	resp := s.currentAttention(id)
+	resp.Cleared = cleared
+	writeJSONResponse(w, http.StatusOK, resp)
 }
