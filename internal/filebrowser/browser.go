@@ -211,6 +211,18 @@ func (b *Browser) View(path string) (*FileView, error) {
 		}, nil
 	}
 
+	// SVG is text (viewable and editable as source), but one too big to
+	// load as text is still worth showing as a picture.
+	if ext == ".svg" && info.Size() > maxFileSize {
+		return &FileView{
+			Path: path,
+			Type: "image",
+			Mime: "image/svg+xml",
+			Size: info.Size(),
+			URL:  "/api/v1/files/raw?path=" + url.QueryEscape(path),
+		}, nil
+	}
+
 	// text
 	if info.Size() > maxFileSize {
 		return nil, fmt.Errorf("%w: %d bytes (max %d)", ErrFileTooLarge, info.Size(), maxFileSize)

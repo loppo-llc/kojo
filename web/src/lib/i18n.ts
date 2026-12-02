@@ -2013,6 +2013,7 @@ const messages = {
   "fdb.noMatches": { ja: "一致なし。", en: "No matches." },
   "fdb.emptyFolder": { ja: "空のフォルダ。", en: "Empty folder." },
   "fdb.renderMd": { ja: "Markdown をレンダリング", en: "Render markdown" },
+  "fdb.renderSvg": { ja: "画像として表示", en: "Show as image" },
   "fdb.showRawSource": { ja: "ソースを表示", en: "Show raw source" },
   "fdb.downloadLower": { ja: "ダウンロード", en: "download" },
   "fdb.downloadInstead": { ja: "代わりにダウンロード", en: "Download instead" },
