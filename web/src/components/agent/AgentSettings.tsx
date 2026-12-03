@@ -45,6 +45,7 @@ import { Select } from "../ui/Select";
 import { Toggle } from "../ui/Toggle";
 import { Banner } from "../ui/Banner";
 import { ArchivePasscodeDialog } from "./ArchivePasscodeDialog";
+import { GeminiVoiceStudio } from "./GeminiVoiceStudio";
 import { Button } from "../ui/Button";
 
 // Section ids (also i18n keys under "settings.sec.<id>"). Stable lists so
@@ -268,10 +269,12 @@ export function AgentSettings() {
   // derives it from ttsVoice (shown only when outside the catalog).
   const [ttsCustomVoiceDraft, setTTSCustomVoiceDraft] = useState<string | null>(null);
   const [ttsStylePrompt, setTTSStylePrompt] = useState("");
+  const [ttsPreviewText, setTTSPreviewText] = useState("");
   const [ttsPreviewVoice, setTTSPreviewVoice] = useState<string | null>(null);
   const [ttsPreviewError, setTTSPreviewError] = useState("");
   const ttsCapability = useTTSCapability();
   const ttsPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsPreviewSeqRef = useRef(0);
 
   // playPreview synthesizes a fixed sample line for the chosen voice
   // browseVoices normalizes the current provider's catalog into a single
@@ -301,6 +304,7 @@ export function AgentSettings() {
   // and plays it. Concurrent preview clicks supersede the previous one.
   const playPreview = async (voiceName: string) => {
     if (!ttsCapability) return;
+    const seq = ++ttsPreviewSeqRef.current;
     setTTSPreviewError("");
     setTTSPreviewVoice(voiceName);
     // Stop whatever's currently playing before kicking off a new fetch
@@ -317,8 +321,10 @@ export function AgentSettings() {
         model: ttsProvider === "grok" ? undefined : ttsModel || undefined,
         stylePrompt:
           ttsProvider === "grok" ? undefined : ttsStylePrompt.trim() || undefined,
+        text: ttsPreviewText.trim() || undefined,
         format: fmt,
       });
+      if (ttsPreviewSeqRef.current !== seq) return;
       const audio = new Audio(ttsApi.audioUrl(res.url));
       audio.onended = () => {
         if (ttsPreviewAudioRef.current === audio) {
@@ -336,6 +342,7 @@ export function AgentSettings() {
       ttsPreviewAudioRef.current = audio;
       await audio.play();
     } catch (e) {
+      if (ttsPreviewSeqRef.current !== seq) return;
       setTTSPreviewError(errMsg(e));
       setTTSPreviewVoice(null);
     }
@@ -2094,20 +2101,60 @@ export function AgentSettings() {
 
               {ttsProvider === "gemini" && (
                 <Field label={t("settings.customVoiceId")} help={t("settings.customVoiceIdHelp")}>
-                  <Input
-                    mono
-                    value={ttsCustomVoiceDraft ?? (geminiCustomVoice ? ttsVoice : "")}
-                    onChange={(e) => {
-                      setTTSCustomVoiceDraft(e.target.value);
-                      setTTSVoice(e.target.value.trim());
-                    }}
-                    placeholder="ja-jp-assistant-3 / voice_..."
-                    maxLength={128}
-                    spellCheck={false}
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                  />
+                  <div className="flex items-center gap-2">
+                    <Input
+                      mono
+                      value={ttsCustomVoiceDraft ?? (geminiCustomVoice ? ttsVoice : "")}
+                      onChange={(e) => {
+                        setTTSCustomVoiceDraft(e.target.value);
+                        setTTSVoice(e.target.value.trim());
+                      }}
+                      placeholder="ja-jp-assistant-3 / voice_..."
+                      maxLength={128}
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                    />
+                    <Button
+                      type="button"
+                      onClick={() =>
+                        playPreview(ttsVoice || ttsCapability?.defaults.voice || "Kore")
+                      }
+                      disabled={!ttsCapability}
+                      className="shrink-0 whitespace-nowrap"
+                    >
+                      {ttsPreviewVoice === (ttsVoice || ttsCapability?.defaults.voice || "Kore")
+                        ? t("settings.playing")
+                        : t("settings.preview")}
+                    </Button>
+                  </div>
                 </Field>
+              )}
+
+              <Field
+                label={t("settings.previewText")}
+                help={t("settings.previewTextHelp")}
+              >
+                <Input
+                  value={ttsPreviewText}
+                  onChange={(e) => setTTSPreviewText(e.target.value)}
+                  placeholder={t("settings.previewTextPlaceholder")}
+                  maxLength={800}
+                />
+              </Field>
+
+              {ttsProvider === "gemini" && (
+                <GeminiVoiceStudio
+                  currentVoice={ttsVoice}
+                  previewVoice={ttsPreviewVoice}
+                  onSelectVoice={(voiceId) => {
+                    setTTSVoice(voiceId);
+                    setTTSCustomVoiceDraft(null);
+                  }}
+                  onPreviewVoice={(voiceId) => {
+                    void playPreview(voiceId);
+                  }}
+                />
               )}
 
               {/* All-voices preview grid — lets the user audition every voice

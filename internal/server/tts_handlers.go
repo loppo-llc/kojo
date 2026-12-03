@@ -2,7 +2,9 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -199,13 +201,17 @@ type ttsPreviewRequest struct {
 	Voice       string `json:"voice"`
 	Model       string `json:"model,omitempty"`
 	StylePrompt string `json:"stylePrompt,omitempty"`
+	Text        string `json:"text,omitempty"`
 	Format      string `json:"format,omitempty"`
 }
 
-// previewSampleText is read by handleTTSPreview when no custom style
-// prompt is supplied. Kept short to bound preview cost — at 25 audio
+// previewSampleText is read by handleTTSPreview when no custom sample
+// text is supplied. Kept short to bound preview cost — at 25 audio
 // tokens/sec a one-line sample lands well under $0.01.
-const previewSampleText = "テスト。これは音声サンプルです。設定で選んだ声でしゃべってる。"
+const (
+	previewSampleText = "テスト。これは音声サンプルです。設定で選んだ声でしゃべってる。"
+	previewMaxRunes   = 800
+)
 
 func (s *Server) handleTTSPreview(w http.ResponseWriter, r *http.Request) {
 	if s.agents == nil {
@@ -238,6 +244,17 @@ func (s *Server) handleTTSPreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len([]rune(body.StylePrompt)) > 500 {
+		writeError(w, http.StatusBadRequest, "bad_request", "stylePrompt too long (max 500 runes)")
+		return
+	}
+	text := strings.TrimSpace(body.Text)
+	if text == "" {
+		text = previewSampleText
+	} else if len([]rune(text)) > previewMaxRunes {
+		writeError(w, http.StatusBadRequest, "bad_request", "text too long (max 800 runes)")
+		return
+	}
 	format, ok := resolveTTSFormat(w, body.Format)
 	if !ok {
 		return
@@ -255,7 +272,7 @@ func (s *Server) handleTTSPreview(w http.ResponseWriter, r *http.Request) {
 		Model:       body.Model,
 		Voice:       body.Voice,
 		StylePrompt: body.StylePrompt,
-		Text:        previewSampleText,
+		Text:        text,
 		Format:      format,
 	})
 	if err != nil {
@@ -270,6 +287,223 @@ func (s *Server) handleTTSPreview(w http.ResponseWriter, r *http.Request) {
 		Bytes:  len(res.AudioBytes),
 		Cached: res.Cached,
 	})
+}
+
+// writeTTSUpstreamError maps upstream Gemini API errors to client-facing
+// HTTP statuses when the status is meaningful (400/404/429) and falls
+// back to 502 tts_failed otherwise.
+func writeTTSUpstreamError(w http.ResponseWriter, err error) {
+	var apiErr *tts.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.HTTPStatus {
+		case http.StatusBadRequest:
+			writeError(w, http.StatusBadRequest, "bad_request", apiErr.Error())
+			return
+		case http.StatusNotFound:
+			writeError(w, http.StatusNotFound, "not_found", apiErr.Error())
+			return
+		case http.StatusTooManyRequests:
+			writeError(w, http.StatusTooManyRequests, "rate_limited", apiErr.Error())
+			return
+		}
+	}
+	writeError(w, http.StatusBadGateway, "tts_failed", err.Error())
+}
+
+// ttsVoiceDesignRequest is the POST body for /api/v1/tts/voices/design.
+type ttsVoiceDesignRequest struct {
+	DisplayName  string `json:"displayName"`
+	Gender       string `json:"gender,omitempty"`
+	LanguageCode string `json:"languageCode,omitempty"`
+	Prompt       string `json:"prompt"`
+	BaseVoice    string `json:"baseVoice,omitempty"`
+	Model        string `json:"model,omitempty"`
+}
+
+func (s *Server) handleTTSVoiceDesign(w http.ResponseWriter, r *http.Request) {
+	if s.agents == nil {
+		writeError(w, http.StatusNotFound, "not_found", "agents not enabled")
+		return
+	}
+	p := auth.FromContext(r.Context())
+	if !p.CanForkOrCreate() {
+		writeError(w, http.StatusForbidden, "forbidden", "not allowed")
+		return
+	}
+
+	var body ttsVoiceDesignRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<15)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	displayName := strings.TrimSpace(body.DisplayName)
+	if displayName == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "displayName is required")
+		return
+	}
+	if len([]rune(displayName)) > tts.MaxVoiceDisplayNameLen {
+		writeError(w, http.StatusBadRequest, "bad_request", "displayName too long")
+		return
+	}
+	prompt := strings.TrimSpace(body.Prompt)
+	if prompt == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "prompt is required")
+		return
+	}
+	if len([]rune(prompt)) > tts.MaxVoiceDesignPromptLen {
+		writeError(w, http.StatusBadRequest, "bad_request", "prompt too long")
+		return
+	}
+	gender := strings.TrimSpace(body.Gender)
+	if gender != "" && !tts.IsValidVoiceGender(gender) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid gender")
+		return
+	}
+	lang := strings.TrimSpace(body.LanguageCode)
+	if lang == "" {
+		lang = tts.DefaultVoiceLanguageCode
+	}
+	if !tts.IsValidLanguageCode(lang) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid languageCode")
+		return
+	}
+	baseVoice := strings.TrimSpace(body.BaseVoice)
+	if baseVoice != "" && !tts.IsValidVoice(baseVoice) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid baseVoice")
+		return
+	}
+	model := strings.TrimSpace(body.Model)
+	if model != "" && !tts.IsValidModel(tts.MigrateModel(model)) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid model")
+		return
+	}
+
+	svc := s.ensureTTSService()
+	voice, err := svc.DesignGeminiVoice(r.Context(), tts.DesignVoiceRequest{
+		DisplayName:  displayName,
+		Gender:       gender,
+		LanguageCode: lang,
+		Prompt:       prompt,
+		BaseVoice:    baseVoice,
+		Model:        model,
+	})
+	if err != nil {
+		s.logger.Warn("tts voice design failed", "displayName", displayName, "err", err)
+		writeTTSUpstreamError(w, err)
+		return
+	}
+	writeJSONResponse(w, http.StatusOK, voice)
+}
+
+func (s *Server) handleTTSVoicesList(w http.ResponseWriter, r *http.Request) {
+	if s.agents == nil {
+		writeError(w, http.StatusNotFound, "not_found", "agents not enabled")
+		return
+	}
+	p := auth.FromContext(r.Context())
+	if !p.CanForkOrCreate() {
+		writeError(w, http.StatusForbidden, "forbidden", "not allowed")
+		return
+	}
+
+	q := r.URL.Query()
+	req := tts.ListVoicesRequest{
+		Type:         strings.TrimSpace(q.Get("type")),
+		LanguageCode: strings.TrimSpace(q.Get("language_code")),
+		Gender:       strings.TrimSpace(q.Get("gender")),
+		Pitch:        strings.TrimSpace(q.Get("pitch")),
+		Search:       strings.TrimSpace(q.Get("search")),
+		PageToken:    strings.TrimSpace(q.Get("page_token")),
+	}
+	if req.Type != "" && !tts.IsValidVoiceType(req.Type) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid type")
+		return
+	}
+	if req.LanguageCode != "" && !tts.IsValidLanguageCode(req.LanguageCode) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid language_code")
+		return
+	}
+	if req.Gender != "" && !tts.IsValidVoiceGender(req.Gender) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid gender")
+		return
+	}
+	if req.Pitch != "" && !tts.IsValidVoicePitch(req.Pitch) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid pitch")
+		return
+	}
+	if len([]rune(req.Search)) > tts.MaxVoiceSearchLen {
+		writeError(w, http.StatusBadRequest, "bad_request", "search too long")
+		return
+	}
+	if len(req.PageToken) > 512 {
+		writeError(w, http.StatusBadRequest, "bad_request", "page_token too long")
+		return
+	}
+	if ps := strings.TrimSpace(q.Get("page_size")); ps != "" {
+		n, err := strconv.Atoi(ps)
+		if err != nil || n < 1 || n > 200 {
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid page_size (must be 1..200)")
+			return
+		}
+		req.PageSize = n
+	}
+
+	svc := s.ensureTTSService()
+	res, err := svc.ListGeminiVoices(r.Context(), req)
+	if err != nil {
+		s.logger.Warn("tts voices list failed", "err", err)
+		writeTTSUpstreamError(w, err)
+		return
+	}
+	writeJSONResponse(w, http.StatusOK, res)
+}
+
+func (s *Server) handleTTSVoiceDelete(w http.ResponseWriter, r *http.Request) {
+	if s.agents == nil {
+		writeError(w, http.StatusNotFound, "not_found", "agents not enabled")
+		return
+	}
+	p := auth.FromContext(r.Context())
+	if !p.CanForkOrCreate() {
+		writeError(w, http.StatusForbidden, "forbidden", "not allowed")
+		return
+	}
+
+	voiceID := strings.TrimSpace(r.PathValue("voiceId"))
+	if !tts.IsDeletableVoiceID(voiceID) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid voiceId")
+		return
+	}
+
+	// Refuse to delete a voice still referenced by any saved agent config so
+	// deleting a voice from the project cannot silently break synthesis.
+	var inUse []string
+	for _, a := range s.agents.List() {
+		if a.TTS == nil || a.TTS.Voice != voiceID {
+			continue
+		}
+		if a.TTS.Provider == "" || a.TTS.Provider == tts.ProviderGemini {
+			label := a.Name
+			if label == "" {
+				label = a.ID
+			}
+			inUse = append(inUse, label)
+		}
+	}
+	if len(inUse) > 0 {
+		sort.Strings(inUse)
+		writeError(w, http.StatusConflict, "voice_in_use",
+			"voice is in use by agent(s): "+strings.Join(inUse, ", "))
+		return
+	}
+
+	svc := s.ensureTTSService()
+	if err := svc.DeleteGeminiVoice(r.Context(), voiceID); err != nil {
+		s.logger.Warn("tts voice delete failed", "voiceId", voiceID, "err", err)
+		writeTTSUpstreamError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleTTSAudio serves the cached audio bytes for a previously

@@ -245,39 +245,50 @@ func (s *Service) LookupCached(hash, format string) ([]byte, bool) {
 // httptest stub.
 var geminiAPIBase = "https://generativelanguage.googleapis.com"
 
-// callGemini synthesizes text with a Gemini TTS model and returns raw
-// 24 kHz LE16 PCM.
-func (s *Service) callGemini(ctx context.Context, model, voice, style, text string) ([]byte, error) {
+func (s *Service) geminiAPIKey() (string, error) {
 	if s.getAPIKey == nil {
-		return nil, errors.New("gemini api key: not configured")
+		return "", errors.New("gemini api key: not configured")
 	}
 	apiKey, err := s.getAPIKey()
 	if err != nil {
-		return nil, fmt.Errorf("gemini api key: %w", err)
+		return "", fmt.Errorf("gemini api key: %w", err)
+	}
+	if strings.TrimSpace(apiKey) == "" {
+		return "", errors.New("gemini api key: empty")
+	}
+	return apiKey, nil
+}
+
+// callGemini synthesizes text with a Gemini TTS model and returns raw
+// 24 kHz LE16 PCM.
+func (s *Service) callGemini(ctx context.Context, model, voice, style, text string) ([]byte, error) {
+	apiKey, err := s.geminiAPIKey()
+	if err != nil {
+		return nil, err
 	}
 	return s.callGeminiInteractions(ctx, model, apiKey, voice, style, text)
 }
 
-// apiError carries the structured Gemini error envelope so callers can
+// APIError carries the structured Gemini error envelope so callers can
 // branch on the status code instead of substring-matching a formatted
 // message.
-type apiError struct {
+type APIError struct {
 	HTTPStatus int
 	Status     string // e.g. "invalid_request" or a google.rpc.Code name
 	Message    string
 }
 
-func (e *apiError) Error() string {
+func (e *APIError) Error() string {
 	return fmt.Sprintf("gemini http %d (%s): %s", e.HTTPStatus, e.Status, truncate(e.Message, 400))
 }
 
-// parseAPIError turns a non-200 Gemini response into an *apiError.
+// parseAPIError turns a non-200 Gemini response into an *APIError.
 // Google's front end can answer with the google.rpc envelope
 // ({"error":{"code":400,"message":...,"status":"INVALID_ARGUMENT"}}); the
 // Interactions API itself returns {"error":{"code":"invalid_request","message":...}}
 // with a string code and no status. Both decode here; the raw body is the
 // fallback message when neither shape parses.
-func parseAPIError(httpStatus int, body []byte) *apiError {
+func parseAPIError(httpStatus int, body []byte) *APIError {
 	var env struct {
 		Error struct {
 			Code    json.RawMessage `json:"code"`
@@ -297,7 +308,7 @@ func parseAPIError(httpStatus int, body []byte) *apiError {
 	if msg == "" {
 		msg = string(body)
 	}
-	return &apiError{HTTPStatus: httpStatus, Status: status, Message: msg}
+	return &APIError{HTTPStatus: httpStatus, Status: status, Message: msg}
 }
 
 // callGeminiInteractions synthesizes via POST /v1beta/interactions, the

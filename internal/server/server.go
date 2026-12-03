@@ -1236,6 +1236,9 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	// Text-to-speech
 	mux.HandleFunc("GET /api/v1/tts/capability", s.handleTTSCapability)
 	mux.HandleFunc("POST /api/v1/tts/preview", s.handleTTSPreview)
+	mux.HandleFunc("GET /api/v1/tts/voices", s.handleTTSVoicesList)
+	mux.HandleFunc("POST /api/v1/tts/voices/design", s.handleTTSVoiceDesign)
+	mux.HandleFunc("DELETE /api/v1/tts/voices/{voiceId}", s.handleTTSVoiceDelete)
 	mux.HandleFunc("POST /api/v1/agents/{id}/tts/synthesize", s.handleTTSSynthesize)
 	mux.HandleFunc("GET /api/v1/tts/audio/{file}", s.handleTTSAudio)
 	mux.HandleFunc("HEAD /api/v1/tts/audio/{file}", s.handleTTSAudio)

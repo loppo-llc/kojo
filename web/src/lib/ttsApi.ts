@@ -1,4 +1,4 @@
-import { get, post } from "./httpClient";
+import { del, get, post } from "./httpClient";
 import { appendTokenQuery } from "./auth";
 
 export interface VoiceInfo {
@@ -38,6 +38,52 @@ export interface TTSSynthesizeResponse {
   cached: boolean;
 }
 
+export type GeminiVoiceType = "prompted" | "prebuilt" | "replicated";
+export type GeminiVoiceGender = "female" | "male" | "neutral";
+export type GeminiVoicePitch = "high" | "medium" | "low";
+
+export interface GeminiVoice {
+  id: string;
+  type?: string;
+  display_name?: string;
+  language_code?: string;
+  region_code?: string;
+  accent?: string;
+  persona?: string;
+  context?: string;
+  gender?: string;
+  pitch?: string;
+  description?: string;
+  model?: string;
+  expire_time?: string;
+  prompt?: string;
+  base_voice?: string;
+}
+
+export interface GeminiVoiceListResponse {
+  voices: GeminiVoice[];
+  next_page_token?: string;
+}
+
+export interface GeminiVoiceListParams {
+  type?: GeminiVoiceType;
+  language_code?: string;
+  gender?: GeminiVoiceGender;
+  pitch?: GeminiVoicePitch;
+  search?: string;
+  page_size?: number;
+  page_token?: string;
+}
+
+export interface GeminiVoiceDesignRequest {
+  displayName: string;
+  gender?: GeminiVoiceGender;
+  languageCode?: string;
+  prompt: string;
+  baseVoice?: string;
+  model?: string;
+}
+
 export const ttsApi = {
   capability: () => get<TTSCapability>("/api/v1/tts/capability"),
 
@@ -51,16 +97,17 @@ export const ttsApi = {
       { text, format },
     ),
 
-  // preview synthesizes a fixed sample line so the user can audition
-  // a voice before saving it to the agent. Cached on the server like
-  // any other synthesize request, so re-listening to the same voice
-  // is essentially free.
+  // preview synthesizes a sample line (custom text if supplied, else the
+  // server's default Japanese sample) so the user can audition a voice
+  // before saving it to the agent. Cached on the server like any other
+  // synthesize request, so re-listening is essentially free.
   preview: (
     voice: string,
     opts: {
       provider?: TTSProvider;
       model?: string;
       stylePrompt?: string;
+      text?: string;
       format?: "opus" | "mp3" | "wav";
     } = {},
   ) =>
@@ -69,8 +116,28 @@ export const ttsApi = {
       voice,
       model: opts.model,
       stylePrompt: opts.stylePrompt,
+      text: opts.text?.trim() || undefined,
       format: opts.format ?? "opus",
     }),
+
+  listVoices: (params: GeminiVoiceListParams = {}) => {
+    const q = new URLSearchParams();
+    if (params.type) q.set("type", params.type);
+    if (params.language_code) q.set("language_code", params.language_code);
+    if (params.gender) q.set("gender", params.gender);
+    if (params.pitch) q.set("pitch", params.pitch);
+    if (params.search) q.set("search", params.search);
+    if (params.page_size) q.set("page_size", String(params.page_size));
+    if (params.page_token) q.set("page_token", params.page_token);
+    const qs = q.toString();
+    return get<GeminiVoiceListResponse>(`/api/v1/tts/voices${qs ? `?${qs}` : ""}`);
+  },
+
+  designVoice: (body: GeminiVoiceDesignRequest) =>
+    post<GeminiVoice>("/api/v1/tts/voices/design", body),
+
+  deleteVoice: (voiceId: string) =>
+    del<void>(`/api/v1/tts/voices/${encodeURIComponent(voiceId)}`),
 
   // audioUrl converts a server-relative URL into one that includes the
   // owner-token query parameter so it can go straight into <audio src>.

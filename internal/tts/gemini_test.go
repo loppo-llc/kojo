@@ -132,7 +132,7 @@ func TestGeminiInteractionsError(t *testing.T) {
 	})
 	svc := NewService(func() (string, error) { return "k", nil }, nil)
 	_, err := svc.callGemini(context.Background(), "gemini-3.8-flash-tts", "Kore", "", "x")
-	var apiErr *apiError
+	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != "invalid_request" || apiErr.Message != "bad" || apiErr.HTTPStatus != 400 {
 		t.Fatalf("err = %#v", err)
 	}
