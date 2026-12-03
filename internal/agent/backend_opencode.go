@@ -373,6 +373,25 @@ func clearGeminiSessionCounted(agentID string) (filesRemoved int, err error) {
 	return filesRemoved, err
 }
 
+// clearGeminiMainSessionCounted drops only the main-chat session ref so the
+// next main turn starts a fresh session bootstrapped from the transcript.
+// The OpenCode DB is shared with keyed (thread / Slack) sessions that may be
+// mid-turn, so the old main session's rows are left for a later full clear.
+// Used by a rewind.
+func clearGeminiMainSessionCounted(agentID string) (filesRemoved int, err error) {
+	release := lockGeminiSessionTransfer(agentID)
+	defer release()
+	dir := agentDir(agentID)
+	home := openCodeHome(dir)
+	if serr := geminiRefuseSymlinks(home, geminiKojoDir(dir)); serr != nil {
+		return 0, fmt.Errorf("gemini: refusing to clear main session: %w", serr)
+	}
+	if rerr := os.Remove(geminiSessionIDFile(dir)); rerr != nil && !os.IsNotExist(rerr) {
+		return 0, fmt.Errorf("gemini: %w: %w", errMainRefRemoveFailed, rerr)
+	}
+	return 0, nil
+}
+
 // clearGeminiHome removes the agent's whole OpenCode home (ResetData),
 // serialised with device-switch Read/Stage like clearGeminiSessionCounted.
 // An explicit reset also removes the pre-OpenCode .gemini-cli-home (the

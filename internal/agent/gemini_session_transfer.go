@@ -72,6 +72,11 @@ var geminiSessionTransferLocks keyedMutex
 // exportOpenCodeSessionFn is swapped by tests (no opencode binary).
 var exportOpenCodeSessionFn = exportOpenCodeSession
 
+var (
+	errStateSymlinkRefused = errors.New("not a real directory")
+	errMainRefRemoveFailed = errors.New("failed to remove main session ref")
+)
+
 // geminiRefuseSymlinks errors when any existing path in paths is a
 // symlink or not a directory; missing paths are fine. The agent can
 // write its own dir, and a planted link inside its OpenCode home would
@@ -87,7 +92,7 @@ func geminiRefuseSymlinks(paths ...string) error {
 			return err
 		}
 		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-			return fmt.Errorf("%s is not a real directory", p)
+			return fmt.Errorf("%s is %w", p, errStateSymlinkRefused)
 		}
 	}
 	return nil

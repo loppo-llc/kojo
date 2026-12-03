@@ -1544,6 +1544,15 @@ func (m *Manager) closeClaudeSessionSync(agentID string) {
 	}
 }
 
+// closeClaudeMainSessionSync is closeClaudeSessionSync for the main-chat
+// process only: keyed (thread / Slack) processes keep running. Used by a
+// rewind, which trims only the main session JSONL.
+func (m *Manager) closeClaudeMainSessionSync(agentID string) {
+	if cb, ok := m.backends["claude"].(*ClaudeBackend); ok {
+		cb.CloseMainSessionSync(agentID)
+	}
+}
+
 // claudeSessionInTurn reports whether the agent's persistent claude process is
 // mid-turn. An idle live session is not busy.
 func (m *Manager) claudeSessionInTurn(agentID string) bool {
@@ -1616,6 +1625,21 @@ func closeSessionsSync(sessions []*claudeSession) {
 // (reset, delete/archive, truncate_memory, device switch) invalidate them all.
 func (b *ClaudeBackend) CloseSessionSync(agentID string) {
 	sessions := b.takeAgentSessions(agentID)
+	for _, s := range sessions {
+		s.markCloseReason("agent session reset")
+	}
+	closeSessionsSync(sessions)
+}
+
+// CloseMainSessionSync is CloseSessionSync for the main-chat session only.
+func (b *ClaudeBackend) CloseMainSessionSync(agentID string) {
+	b.sessMu.Lock()
+	var sessions []*claudeSession
+	if s := b.sessions[agentID]; s != nil && s.agentID == agentID {
+		sessions = append(sessions, s)
+		delete(b.sessions, agentID)
+	}
+	b.sessMu.Unlock()
 	for _, s := range sessions {
 		s.markCloseReason("agent session reset")
 	}

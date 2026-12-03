@@ -375,6 +375,18 @@ func clearCodexSession(agentID string) {
 }
 
 func clearCodexSessionCounted(agentID string) (filesRemoved, threadsRemoved int, err error) {
+	return clearCodexSessionsCounted(agentID, false)
+}
+
+// clearCodexMainSessionCounted is clearCodexSessionCounted for the main
+// thread only: keyed (thread / Slack) refs and their native threads stay,
+// and a native thread a keyed ref still uses is not removed. Used by a
+// rewind.
+func clearCodexMainSessionCounted(agentID string) (filesRemoved, threadsRemoved int, err error) {
+	return clearCodexSessionsCounted(agentID, true)
+}
+
+func clearCodexSessionsCounted(agentID string, mainOnly bool) (filesRemoved, threadsRemoved int, err error) {
 	if agentID == "" {
 		return 0, 0, nil
 	}
@@ -382,9 +394,58 @@ func clearCodexSessionCounted(agentID string) (filesRemoved, threadsRemoved int,
 	defer release()
 
 	refDir := codexThreadRefDir(agentID)
+	if mainOnly {
+		if serr := geminiRefuseSymlinks(filepath.Dir(refDir), refDir); serr != nil {
+			return 0, 0, fmt.Errorf("codex: refusing to clear main session: %w", serr)
+		}
+	}
 	entries, rerr := os.ReadDir(refDir)
 	if rerr != nil && !os.IsNotExist(rerr) {
 		err = errors.Join(err, fmt.Errorf("read codex thread refs: %w", rerr))
+	}
+	mainName := codexThreadRefName("")
+	if mainOnly && rerr != nil {
+		if os.IsNotExist(rerr) {
+			return 0, 0, nil
+		}
+		// A keyed ref that cannot be listed may share the main thread:
+		// keep native thread data intact, but still try to drop main.json
+		// so the next main turn cannot resume the rewound thread.
+		if rmErr := os.Remove(filepath.Join(refDir, mainName)); rmErr != nil && !os.IsNotExist(rmErr) {
+			err = errors.Join(err, fmt.Errorf("codex: %w: %w", errMainRefRemoveFailed, rmErr))
+		}
+		return 0, 0, err
+	}
+	keyedInUse := map[string]bool{}
+	keyedUnreadable := false
+	if mainOnly {
+		for _, e := range entries {
+			if e.IsDir() || filepath.Ext(e.Name()) != ".json" || e.Name() == mainName {
+				continue
+			}
+			p := filepath.Join(refDir, e.Name())
+			var (
+				ref    *codexThreadRef
+				refErr error
+			)
+			if refErr = agyRefuseFileSymlink(p); refErr == nil {
+				ref, refErr = readCodexThreadRefFile(p)
+			}
+			if refErr != nil {
+				if os.IsNotExist(refErr) {
+					continue
+				}
+				// An unreadable keyed ref may point at the same thread as
+				// main; keep native thread data intact and drop only the
+				// main ref below.
+				keyedUnreadable = true
+				err = errors.Join(err, fmt.Errorf("read codex keyed ref %s: %w", e.Name(), refErr))
+				continue
+			}
+			if ref != nil {
+				keyedInUse[ref.ThreadID] = true
+			}
+		}
 	}
 
 	threadIDs := map[string]struct{}{}
@@ -395,31 +456,43 @@ func clearCodexSessionCounted(agentID string) (filesRemoved, threadsRemoved int,
 			absRoot = abs
 		}
 	}
-	for _, e := range entries {
-		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
-			continue
-		}
-		ref, refErr := readCodexThreadRefFile(filepath.Join(refDir, e.Name()))
-		if refErr != nil || ref == nil || !isCodexThreadID(ref.ThreadID) {
-			continue
-		}
-		threadIDs[ref.ThreadID] = struct{}{}
-		rolloutPath := ref.RolloutPath
-		if rolloutPath == "" {
-			rolloutPath = lookupCodexRolloutPath(ref.ThreadID)
-		}
-		if rolloutPath == "" || absRoot == "" {
-			continue
-		}
-		rel, relErr := codexRolloutRelPath(absRoot, rolloutPath, ref.ThreadID)
-		if relErr != nil {
-			continue
-		}
-		full := filepath.Join(absRoot, filepath.FromSlash(rel))
-		if rmErr := os.Remove(full); rmErr == nil {
-			filesRemoved++
-		} else if !os.IsNotExist(rmErr) {
-			err = errors.Join(err, fmt.Errorf("remove codex rollout %s: %w", rel, rmErr))
+	if !keyedUnreadable {
+		for _, e := range entries {
+			if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
+				continue
+			}
+			if mainOnly && e.Name() != mainName {
+				continue
+			}
+			p := filepath.Join(refDir, e.Name())
+			if mainOnly {
+				if serr := agyRefuseFileSymlink(p); serr != nil {
+					err = errors.Join(err, fmt.Errorf("read codex main ref %s: %w", e.Name(), serr))
+					continue
+				}
+			}
+			ref, refErr := readCodexThreadRefFile(p)
+			if refErr != nil || ref == nil || !isCodexThreadID(ref.ThreadID) || keyedInUse[ref.ThreadID] {
+				continue
+			}
+			threadIDs[ref.ThreadID] = struct{}{}
+			rolloutPath := ref.RolloutPath
+			if rolloutPath == "" {
+				rolloutPath = lookupCodexRolloutPath(ref.ThreadID)
+			}
+			if rolloutPath == "" || absRoot == "" {
+				continue
+			}
+			rel, relErr := codexRolloutRelPath(absRoot, rolloutPath, ref.ThreadID)
+			if relErr != nil {
+				continue
+			}
+			full := filepath.Join(absRoot, filepath.FromSlash(rel))
+			if rmErr := os.Remove(full); rmErr == nil {
+				filesRemoved++
+			} else if !os.IsNotExist(rmErr) {
+				err = errors.Join(err, fmt.Errorf("remove codex rollout %s: %w", rel, rmErr))
+			}
 		}
 	}
 
@@ -453,6 +526,12 @@ func clearCodexSessionCounted(agentID string) (filesRemoved, threadsRemoved int,
 		}
 	}
 
+	if mainOnly {
+		if rmErr := os.Remove(filepath.Join(refDir, mainName)); rmErr != nil && !os.IsNotExist(rmErr) {
+			err = errors.Join(err, fmt.Errorf("codex: %w: %w", errMainRefRemoveFailed, rmErr))
+		}
+		return filesRemoved, threadsRemoved, err
+	}
 	if rmErr := os.RemoveAll(refDir); rmErr != nil && !os.IsNotExist(rmErr) {
 		err = errors.Join(err, fmt.Errorf("remove codex refs: %w", rmErr))
 	}

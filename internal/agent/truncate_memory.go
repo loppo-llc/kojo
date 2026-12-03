@@ -197,7 +197,7 @@ func (m *Manager) RewindToMessage(agentID, msgID string) (*TruncateMemoryResult,
 	if strings.TrimSpace(msgID) == "" {
 		return nil, fmt.Errorf("messageID is required")
 	}
-	return m.truncateMemory(agentID, time.Time{}, msgID, truncateOptions{keepDiary: true})
+	return m.truncateMemory(agentID, time.Time{}, msgID, truncateOptions{keepDiary: true, mainOnly: true})
 }
 
 // truncateOptions tunes how far a truncate reaches beyond the transcript.
@@ -205,6 +205,12 @@ type truncateOptions struct {
 	// keepDiary leaves memory/YYYY-MM-DD.md (and any legacy recent.md)
 	// alone. Set by RewindToMessage.
 	keepDiary bool
+	// mainOnly limits the rewind to the main conversation: one-shot turns
+	// (threads, Slack, Discord, group DM, ext-chat) keep running and their
+	// keyed native sessions are left intact. Their context never came from
+	// the main transcript, and with the diary kept no memory they may rest
+	// on is removed. Set by RewindToMessage.
+	mainOnly bool
 }
 
 // truncateMemory is the shared implementation behind TruncateMemoryAt and
@@ -230,14 +236,38 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 	// acquireResetGuard cancels m.busy chats but not one-shot chats
 	// (Slack, Discord, Group DM) which can keep writing to MEMORY.md /
 	// memory/*.md / persona / index. Match Fork's pattern so we don't
-	// race those writers against the rewrites below.
-	m.cancelOneShots(agentID, KojoStop(stopReasonTruncate))
+	// race those writers against the rewrites below. A rewind (mainOnly)
+	// touches neither the diary nor any keyed session, so those turns
+	// keep running.
+	if !opts.mainOnly {
+		m.cancelOneShots(agentID, KojoStop(stopReasonTruncate))
+	}
 
 	if err := m.waitBusyClear(agentID); err != nil {
 		return nil, err
 	}
-	if err := m.waitOneShotClear(agentID); err != nil {
-		return nil, err
+	if !opts.mainOnly {
+		if err := m.waitOneShotClear(agentID); err != nil {
+			return nil, err
+		}
+	}
+
+	dir := agentDir(agentID)
+	if opts.mainOnly {
+		// Pre-check state directories before mutating the transcript so a
+		// symlinked state dir fails cleanly and the user can fix it and retry
+		// the rewind on the same message.
+		codexRefDir := codexThreadRefDir(agentID)
+		if serr := geminiRefuseSymlinks(
+			filepath.Dir(grokSessionIDFile(dir)),
+			filepath.Dir(codexRefDir), codexRefDir,
+			openCodeHome(dir), geminiKojoDir(dir),
+		); serr != nil {
+			return nil, fmt.Errorf("rewind: refusing symlinked state: %w", serr)
+		}
+		if serr := agyRefuseStateSymlinks(dir); serr != nil {
+			return nil, fmt.Errorf("rewind: refusing symlinked state: %w", serr)
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -266,20 +296,29 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 		Since:           since.Format(time.RFC3339),
 		MessagesRemoved: messagesRemoved,
 	}
-	dir := agentDir(agentID)
 
 	// 1b. Kill any live persistent claude process first. It holds the
 	//     conversation in memory and rewrites its JSONL on exit, so
 	//     trimming the file underneath a running process would either be
 	//     clobbered or leave the removed tail in the model's context —
 	//     exactly what a rewind is supposed to undo.
-	m.closeClaudeSessionSync(agentID)
+	//     A rewind closes only the main process: keyed (thread) processes
+	//     may be mid-turn and their JSONLs are not trimmed.
+	if opts.mainOnly {
+		m.closeClaudeMainSessionSync(agentID)
+	} else {
+		m.closeClaudeSessionSync(agentID)
+	}
 
 	// 2. Claude session JSONL files. Best-effort: a per-file failure is
 	//    logged but does not abort the whole truncation, since the DB
 	//    truncate has already committed and bailing now would leave the
 	//    agent in an inconsistent half-truncated state.
-	entriesRm, filesRm, err := truncateClaudeSessions(dir, since, m.logger)
+	claudeOnly := ""
+	if opts.mainOnly {
+		claudeOnly = expectedClaudeSessionID(agentID, "", false) + ".jsonl"
+	}
+	entriesRm, filesRm, err := truncateClaudeSessions(dir, since, claudeOnly, m.logger)
 	if err != nil {
 		m.logger.Warn("truncate: claude sessions partial failure", "agent", agentID, "err", err)
 	}
@@ -296,17 +335,31 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 	//     Best-effort; called unconditionally because a non-grok agent
 	//     simply has no $GROK_HOME/sessions/<encoded(agentDir)>/ entry
 	//     and the helper no-ops.
-	grokEntriesRm, grokSessRm, grokFilesRm, gerr := truncateGrokSessions(agentID, since, m.logger)
+	//     A rewind trims only the main session; if a keyed ref shares it,
+	//     the shared history is kept and only the main ref is dropped.
+	var sessionErr error
+	recordSessionErr := func(e error) {
+		if opts.mainOnly && (errors.Is(e, errStateSymlinkRefused) || errors.Is(e, errMainRefRemoveFailed)) {
+			sessionErr = errors.Join(sessionErr, e)
+		}
+	}
+	grokEntriesRm, grokSessRm, grokFilesRm, gerr := truncateGrokSessions(agentID, since, opts.mainOnly, m.logger)
 	if gerr != nil {
 		m.logger.Warn("truncate: grok session partial failure", "agent", agentID, "err", gerr)
+		recordSessionErr(gerr)
 	}
 	res.GrokSessionEntriesRemoved = grokEntriesRm
 	res.GrokSessionFilesRemoved = grokFilesRm
 	res.GrokSessionsRemoved = grokSessRm
 
-	codexFilesRm, codexThreadsRm, cerr := clearCodexSessionCounted(agentID)
+	clearCodex := clearCodexSessionCounted
+	if opts.mainOnly {
+		clearCodex = clearCodexMainSessionCounted
+	}
+	codexFilesRm, codexThreadsRm, cerr := clearCodex(agentID)
 	if cerr != nil {
 		m.logger.Warn("truncate: codex session partial failure", "agent", agentID, "err", cerr)
+		recordSessionErr(cerr)
 	}
 	res.CodexSessionFilesRemoved = codexFilesRm
 	res.CodexThreadsRemoved = codexThreadsRm
@@ -315,8 +368,15 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 	//     kojo cannot cut an OpenCode session at a transcript turn
 	//     boundary, so the next turn opens a fresh session bootstrapped
 	//     from the (already truncated) transcript. No-op for other tools.
-	if geminiFilesRm, gerr := clearGeminiSessionCounted(agentID); gerr != nil {
+	//     A rewind drops only the main session ref: the session DB is
+	//     shared with keyed sessions that may be mid-turn.
+	clearGemini := clearGeminiSessionCounted
+	if opts.mainOnly {
+		clearGemini = clearGeminiMainSessionCounted
+	}
+	if geminiFilesRm, gerr := clearGemini(agentID); gerr != nil {
 		m.logger.Warn("truncate: gemini session partial failure", "agent", agentID, "err", gerr)
+		recordSessionErr(gerr)
 	} else if geminiFilesRm > 0 {
 		m.logger.Info("truncate: gemini sessions cleared", "agent", agentID, "files", geminiFilesRm)
 	}
@@ -331,9 +391,17 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 	//     dropped like codex's: their context may rest on the memory the
 	//     truncate just removed. No-op for agents without agy state.
 	agyTrimmed := false
-	agyMain := readAgyConversationID(agentDir(agentID), "")
+	agyMain, agyMainErr := readAgyMainConversationIDStrict(dir)
 	agyHadMain := agyMain != ""
-	if agyCutoff, agyHasSurvivor, lerr := lastSurvivingMessageTime(ctx, agentID); lerr != nil {
+	if agyMainErr != nil {
+		// State dir symlinked or main ref unreadable: do not treat as cleanly
+		// trimmed; let clearAgy below drop the ref (or fail if state dirs are
+		// symlinked / ref cannot be removed).
+		m.logger.Warn("truncate: agy main ref unreadable, dropping it", "agent", agentID, "err", agyMainErr)
+	} else if opts.mainOnly && agyHadMain && agyKeyedRefUsesConversation(dir, agyMain) {
+		// Shared with a keyed conversation (or keyed refs unreadable):
+		// leave the shared DB intact and drop only the main ref below.
+	} else if agyCutoff, agyHasSurvivor, lerr := lastSurvivingMessageTime(ctx, agentID); lerr != nil {
 		m.logger.Warn("truncate: agy conversation not trimmed, dropping it", "agent", agentID, "err", lerr)
 	} else {
 		ar, aerr := truncateAgyMainConversation(agentID, agyCutoff, agyHasSurvivor)
@@ -351,7 +419,12 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 		}
 	}
 	clearAgy := clearAgySessionCounted
-	if agyTrimmed {
+	switch {
+	case opts.mainOnly && agyTrimmed:
+		clearAgy = func(string) (int, error) { return 0, nil }
+	case opts.mainOnly:
+		clearAgy = func(id string) (int, error) { return clearAgyMainSessionCounted(id, agyMain) }
+	case agyTrimmed:
 		clearAgy = clearAgyKeyedSessionsCounted
 	}
 	agyFiles, err := clearAgy(agentID)
@@ -365,117 +438,134 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 		m.logger.Info("truncate: agy sessions cleared", "agent", agentID, "files", agyFiles, "mainTrimmed", agyTrimmed)
 	}
 
-	// 3. Daily diary (per-day .md files plus their pre-compaction summary
-	//    sections AND the corresponding memory_entries rows). Held under
-	//    memorySyncMu so a concurrent syncMemoryEntriesToDB can't race
-	//    our file rewrite against the DB body it just observed.
-	//    Skipped entirely under opts.keepDiary (rewind).
-	releaseSync := lockMemorySync(agentID)
-	var dEntries, dFiles int
-	if !opts.keepDiary {
-		dEntries, dFiles, err = m.truncateDiary(ctx, agentID, since)
-		if err != nil {
-			m.logger.Warn("truncate: diary partial failure", "agent", agentID, "err", err)
+	if opts.mainOnly && opts.keepDiary {
+		// A main-chat rewind touches neither the diary nor any other memory
+		// file, and external turns may be actively writing to memory/. Skip
+		// memory sync and file reindexing so we cannot race those writes
+		// (e.g. hydrating a stale DB row over a newly written diary file),
+		// and rebuild only the message FTS index.
+		if idx := m.getOrOpenIndex(agentID); idx != nil {
+			if rerr := idx.IndexMessages(agentID); rerr != nil {
+				m.logger.Warn("truncate: message reindex", "agent", agentID, "err", rerr)
+			}
 		}
-	}
-	res.DiaryEntriesRemoved = dEntries
-	res.DiaryFilesRemoved = dFiles
+	} else {
+		// 3. Daily diary (per-day .md files plus their pre-compaction summary
+		//    sections AND the corresponding memory_entries rows). Held under
+		//    memorySyncMu so a concurrent syncMemoryEntriesToDB can't race
+		//    our file rewrite against the DB body it just observed.
+		//    Skipped entirely under opts.keepDiary (rewind).
+		releaseSync := lockMemorySync(agentID)
+		var dEntries, dFiles int
+		if !opts.keepDiary {
+			dEntries, dFiles, err = m.truncateDiary(ctx, agentID, since)
+			if err != nil {
+				m.logger.Warn("truncate: diary partial failure", "agent", agentID, "err", err)
+			}
+		}
+		res.DiaryEntriesRemoved = dEntries
+		res.DiaryFilesRemoved = dFiles
 
-	// 4. Drop memory/recent.md if anything diary-side actually changed.
-	//    recent.md is the rolling summary older builds kept; it is no
-	//    longer injected or search-indexed, but memory sync still
-	//    mirrors it, so a copy left behind would carry the dropped
-	//    diary text into the DB.
-	//
-	//    Tombstone the matching memory_entries row too — scanMemoryDir
-	//    classifies memory/recent.md as (kind=topic, name=recent), so
-	//    syncAgentMemoryHeld below would either (a) tombstone it
-	//    automatically when the on-disk scan finds the file gone OR
-	//    (b) hydrate it back to disk from the stale DB body if the
-	//    sync hits the diskUninitialized branch (memory/ left empty by
-	//    an aggressive full-history truncate). Doing the tombstone
-	//    explicitly here closes case (b).
-	if dEntries > 0 || dFiles > 0 {
-		memDir := filepath.Join(dir, "memory")
-		// scanMemoryDir collapses BOTH memory/recent.md (the old
-		// summarizer's path) and memory/topics/recent.md (the canonical path
-		// memoryEntryDiskPath hydrates a (topic, recent) row to) into
-		// the same natural key. Either copy left behind would let the
-		// next syncMemoryEntriesToDB upsert the stale body and undo our
-		// tombstone. Walk both.
-		// Each unlink needs an fsync of its parent directory (NOT just
-		// memDir) so a crash between unlink and the next sync can't
-		// resurrect the stale path. Tracking the dirs we actually wrote
-		// to lets us skip an unnecessary topics/ stat when only root
-		// recent.md was present.
-		dirsToSync := map[string]struct{}{}
-		for _, p := range []string{
-			filepath.Join(memDir, recentSummaryFile),
-			filepath.Join(memDir, "topics", recentSummaryFile),
-		} {
-			rerr := os.Remove(p)
-			switch {
-			case rerr == nil:
-				dirsToSync[filepath.Dir(p)] = struct{}{}
-			case os.IsNotExist(rerr):
-				// nothing to remove — fine.
-			default:
-				m.logger.Warn("truncate: remove recent.md",
-					"agent", agentID, "path", p, "err", rerr)
-			}
-		}
-		for d := range dirsToSync {
-			if serr := syncDir(d); serr != nil {
-				m.logger.Warn("truncate: sync dir after recent.md remove",
-					"agent", agentID, "dir", d, "err", serr)
-			}
-		}
-		// Tombstone the matching memory_entries row regardless of whether
-		// either disk file was present. A peer-replicated (topic, recent)
-		// row would otherwise hydrate stale content back onto disk on the
-		// next sync, including the diskUninitialized branch (memory/ left
-		// empty by an aggressive full-history truncate).
-		if st := getGlobalStore(); st != nil {
-			if rec, ferr := st.FindMemoryEntryByName(ctx, agentID, "topic", "recent"); ferr == nil {
-				if derr := st.SoftDeleteMemoryEntry(ctx, rec.ID, ""); derr != nil {
-					m.logger.Warn("truncate: tombstone recent.md row",
-						"agent", agentID, "err", derr)
+		// 4. Drop memory/recent.md if anything diary-side actually changed.
+		//    recent.md is the rolling summary older builds kept; it is no
+		//    longer injected or search-indexed, but memory sync still
+		//    mirrors it, so a copy left behind would carry the dropped
+		//    diary text into the DB.
+		//
+		//    Tombstone the matching memory_entries row too — scanMemoryDir
+		//    classifies memory/recent.md as (kind=topic, name=recent), so
+		//    syncAgentMemoryHeld below would either (a) tombstone it
+		//    automatically when the on-disk scan finds the file gone OR
+		//    (b) hydrate it back to disk from the stale DB body if the
+		//    sync hits the diskUninitialized branch (memory/ left empty by
+		//    an aggressive full-history truncate). Doing the tombstone
+		//    explicitly here closes case (b).
+		if dEntries > 0 || dFiles > 0 {
+			memDir := filepath.Join(dir, "memory")
+			// scanMemoryDir collapses BOTH memory/recent.md (the old
+			// summarizer's path) and memory/topics/recent.md (the canonical path
+			// memoryEntryDiskPath hydrates a (topic, recent) row to) into
+			// the same natural key. Either copy left behind would let the
+			// next syncMemoryEntriesToDB upsert the stale body and undo our
+			// tombstone. Walk both.
+			// Each unlink needs an fsync of its parent directory (NOT just
+			// memDir) so a crash between unlink and the next sync can't
+			// resurrect the stale path. Tracking the dirs we actually wrote
+			// to lets us skip an unnecessary topics/ stat when only root
+			// recent.md was present.
+			dirsToSync := map[string]struct{}{}
+			for _, p := range []string{
+				filepath.Join(memDir, recentSummaryFile),
+				filepath.Join(memDir, "topics", recentSummaryFile),
+			} {
+				rerr := os.Remove(p)
+				switch {
+				case rerr == nil:
+					dirsToSync[filepath.Dir(p)] = struct{}{}
+				case os.IsNotExist(rerr):
+					// nothing to remove — fine.
+				default:
+					m.logger.Warn("truncate: remove recent.md",
+						"agent", agentID, "path", p, "err", rerr)
 				}
-			} else if !errors.Is(ferr, store.ErrNotFound) {
-				m.logger.Warn("truncate: lookup recent.md row",
-					"agent", agentID, "err", ferr)
+			}
+			for d := range dirsToSync {
+				if serr := syncDir(d); serr != nil {
+					m.logger.Warn("truncate: sync dir after recent.md remove",
+						"agent", agentID, "dir", d, "err", serr)
+				}
+			}
+			// Tombstone the matching memory_entries row regardless of whether
+			// either disk file was present. A peer-replicated (topic, recent)
+			// row would otherwise hydrate stale content back onto disk on the
+			// next sync, including the diskUninitialized branch (memory/ left
+			// empty by an aggressive full-history truncate).
+			if st := getGlobalStore(); st != nil {
+				if rec, ferr := st.FindMemoryEntryByName(ctx, agentID, "topic", "recent"); ferr == nil {
+					if derr := st.SoftDeleteMemoryEntry(ctx, rec.ID, ""); derr != nil {
+						m.logger.Warn("truncate: tombstone recent.md row",
+							"agent", agentID, "err", derr)
+					}
+				} else if !errors.Is(ferr, store.ErrNotFound) {
+					m.logger.Warn("truncate: lookup recent.md row",
+						"agent", agentID, "err", ferr)
+				}
 			}
 		}
-	}
 
-	// 5. Final post-truncate sync FIRST so the on-disk diary edits we just
-	//    made are reflected back into the DB (covers same-date partial
-	//    rewrites whose memory_entries row we couldn't find by name).
-	//    Reindex needs to read the post-sync state, otherwise rows hydrated
-	//    by the sync miss the FTS rebuild and search keeps returning stale
-	//    snippets until the next reindex trigger.
-	if st := getGlobalStore(); st != nil {
-		syncCtx, syncCancel := context.WithTimeout(context.Background(), 60*time.Second)
-		if serr := syncAgentMemoryHeld(syncCtx, st, agentID, m.logger); serr != nil {
-			m.logger.Warn("truncate: post-sync failed", "agent", agentID, "err", serr)
+		// 5. Final post-truncate sync FIRST so the on-disk diary edits we just
+		//    made are reflected back into the DB (covers same-date partial
+		//    rewrites whose memory_entries row we couldn't find by name).
+		//    Reindex needs to read the post-sync state, otherwise rows hydrated
+		//    by the sync miss the FTS rebuild and search keeps returning stale
+		//    snippets until the next reindex trigger.
+		if st := getGlobalStore(); st != nil {
+			syncCtx, syncCancel := context.WithTimeout(context.Background(), 60*time.Second)
+			if serr := syncAgentMemoryHeld(syncCtx, st, agentID, m.logger); serr != nil {
+				m.logger.Warn("truncate: post-sync failed", "agent", agentID, "err", serr)
+			}
+			syncCancel()
 		}
-		syncCancel()
-	}
 
-	// 6. Reindex FTS while we still hold memorySyncMu — a concurrent
-	//    memory edit racing the rebuild would either be lost (predates
-	//    the wipe) or propagated twice (lands after Reindex's stems
-	//    already re-read it).
-	if idx := m.getOrOpenIndex(agentID); idx != nil {
-		if rerr := idx.Reindex(agentID); rerr != nil {
-			m.logger.Warn("truncate: memory reindex", "agent", agentID, "err", rerr)
+		// 6. Reindex FTS while we still hold memorySyncMu — a concurrent
+		//    memory edit racing the rebuild would either be lost (predates
+		//    the wipe) or propagated twice (lands after Reindex's stems
+		//    already re-read it).
+		if idx := m.getOrOpenIndex(agentID); idx != nil {
+			if rerr := idx.Reindex(agentID); rerr != nil {
+				m.logger.Warn("truncate: memory reindex", "agent", agentID, "err", rerr)
+			}
 		}
+		releaseSync()
 	}
-	releaseSync()
 
 	// 7. Refresh LastMessage preview from the now-truncated transcript so
 	//    the agent list view reflects the change immediately.
 	m.refreshLastMessage(agentID)
+
+	if sessionErr != nil {
+		return nil, fmt.Errorf("truncate: clear main session (transcript already truncated): %w", sessionErr)
+	}
 
 	m.logger.Info("agent memory truncated",
 		"agent", agentID,
@@ -571,7 +661,9 @@ func truncateMessagesFromMsgID(ctx context.Context, agentID, msgID string) (time
 // continues; the first error is returned so the caller can surface it.
 //
 // (codex-only agents simply have nothing to do here.)
-func truncateClaudeSessions(agentDirPath string, since time.Time, logger *slog.Logger) (entriesRemoved, filesRemoved int, err error) {
+// only, when non-empty, restricts the trim to that one file name in the
+// project dir (the main session for a rewind).
+func truncateClaudeSessions(agentDirPath string, since time.Time, only string, logger *slog.Logger) (entriesRemoved, filesRemoved int, err error) {
 	absDir, aerr := filepath.Abs(agentDirPath)
 	if aerr != nil {
 		return 0, 0, aerr
@@ -587,6 +679,9 @@ func truncateClaudeSessions(agentDirPath string, since time.Time, logger *slog.L
 	var firstErr error
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		if only != "" && e.Name() != only {
 			continue
 		}
 		path := filepath.Join(projectDir, e.Name())
