@@ -32,3 +32,34 @@ func TestValidateTTSProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateTTSMigratesRetiredModel(t *testing.T) {
+	c := &TTSConfig{Provider: "gemini", Model: "gemini-3.1-flash-tts-preview", Voice: "Kore"}
+	if err := ValidateTTS(c); err != nil {
+		t.Fatalf("retired model rejected: %v", err)
+	}
+	if c.Model != "gemini-3.8-flash-tts" {
+		t.Errorf("model = %q, want gemini-3.8-flash-tts", c.Model)
+	}
+}
+
+func TestNormalizeAgentMigratesRetiredTTSModel(t *testing.T) {
+	st := newAgentStore(t)
+	cases := []struct {
+		in   TTSConfig
+		want string
+	}{
+		{TTSConfig{Model: "gemini-2.5-flash-preview-tts"}, "gemini-3.8-flash-tts"},
+		{TTSConfig{Provider: "gemini", Model: "gemini-3.1-flash-tts-preview"}, "gemini-3.8-flash-tts"},
+		{TTSConfig{Provider: "gemini", Model: "gemini-3.8-flash-lite-tts"}, "gemini-3.8-flash-lite-tts"},
+		{TTSConfig{Provider: "grok", Model: "gemini-2.5-pro-preview-tts"}, "gemini-2.5-pro-preview-tts"},
+	}
+	for _, tc := range cases {
+		c := tc.in
+		a := &Agent{ID: "a", TTS: &c}
+		st.normalizeAgent(a)
+		if a.TTS.Model != tc.want {
+			t.Errorf("%+v normalized to %q, want %q", tc.in, a.TTS.Model, tc.want)
+		}
+	}
+}

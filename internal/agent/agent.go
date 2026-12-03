@@ -13,13 +13,16 @@ import (
 
 // ValidateTTS checks a TTSConfig against the canonical model/voice
 // allow-lists. Empty Model/Voice are accepted (treated as "use default"
-// at synthesize time). StylePrompt is length-clipped, not validated.
+// at synthesize time). A retired Gemini model is rewritten to its
+// replacement so a client resubmitting an old config can still save.
+// StylePrompt is length-clipped, not validated.
 func ValidateTTS(c *TTSConfig) error {
 	if c == nil {
 		return nil
 	}
 	switch c.Provider {
 	case "", tts.ProviderGemini:
+		c.Model = tts.MigrateModel(c.Model)
 		if c.Model != "" && !tts.IsValidModel(c.Model) {
 			return fmt.Errorf("invalid tts model: %q", c.Model)
 		}

@@ -136,48 +136,47 @@ func TestGeminiInteractionsError(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.Status != "invalid_request" || apiErr.Message != "bad" || apiErr.HTTPStatus != 400 {
 		t.Fatalf("err = %#v", err)
 	}
-	// Not the generateContent safety-threshold rejection.
-	if rejectsSafetyThreshold(err) {
-		t.Errorf("interactions error must not trigger the BLOCK_NONE retry")
-	}
 }
 
-func TestGeminiLegacyModelUsesGenerateContent(t *testing.T) {
-	var gotPath, gotText string
+func TestRetiredModelSynthesizesWithReplacement(t *testing.T) {
+	var gotModel any
 	withGeminiStub(t, func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		var b struct {
-			Contents []struct {
-				Parts []struct {
-					Text string `json:"text"`
-				} `json:"parts"`
-			} `json:"contents"`
+		if r.URL.Path != "/v1beta/interactions" {
+			t.Errorf("path = %q", r.URL.Path)
 		}
+		var b map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&b)
-		gotText = b.Contents[0].Parts[0].Text
+		gotModel = b["model"]
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"candidates": []any{map[string]any{"content": map[string]any{"parts": []any{
-				map[string]any{"inlineData": map[string]any{"mimeType": "audio/l16", "data": base64.StdEncoding.EncodeToString([]byte{0, 0})}},
+			"status": "completed",
+			"steps": []any{map[string]any{"content": []any{map[string]any{
+				"type": "audio", "mime_type": "audio/l16; rate=24000; channels=1", "data": base64.StdEncoding.EncodeToString([]byte{0, 0}),
 			}}}},
 		})
 	})
 	svc := NewService(func() (string, error) { return "k", nil }, nil)
-	if _, err := svc.callGemini(context.Background(), "gemini-3.1-flash-tts-preview", "Kore", "style", "本文"); err != nil {
-		t.Fatalf("callGemini: %v", err)
+	if _, err := svc.Synthesize(context.Background(), SynthesizeRequest{
+		Model: "gemini-2.5-pro-preview-tts", Text: "退役モデル", Format: "wav",
+	}); err != nil {
+		t.Fatalf("synthesize: %v", err)
 	}
-	if gotPath != "/v1beta/models/gemini-3.1-flash-tts-preview:generateContent" {
-		t.Errorf("path = %q", gotPath)
-	}
-	if !strings.HasPrefix(gotText, SystemInstruction) || !strings.HasSuffix(gotText, "style\n\n本文") {
-		t.Errorf("legacy prompt shape changed: %q", gotText)
+	if gotModel != "gemini-3.8-flash-tts" {
+		t.Errorf("model = %v, want gemini-3.8-flash-tts", gotModel)
 	}
 }
 
-func TestDefaultModelIsInteractions(t *testing.T) {
-	if !usesInteractionsAPI(DefaultModel) {
-		t.Errorf("DefaultModel %q should use the Interactions API", DefaultModel)
+func TestMigrateModel(t *testing.T) {
+	for old := range retiredModels {
+		if IsValidModel(old) {
+			t.Errorf("retired model %q is still accepted", old)
+		}
+		if got := MigrateModel(old); !IsValidModel(got) {
+			t.Errorf("MigrateModel(%q) = %q, not an accepted model", old, got)
+		}
 	}
-	if usesInteractionsAPI("gemini-3.1-flash-tts-preview") || usesInteractionsAPI("gemini-2.5-pro-preview-tts") {
-		t.Errorf("legacy models must stay on generateContent")
+	for _, m := range append([]string{""}, Models...) {
+		if got := MigrateModel(m); got != m {
+			t.Errorf("MigrateModel(%q) = %q, want unchanged", m, got)
+		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/loppo-llc/kojo/internal/configdir"
 	"github.com/loppo-llc/kojo/internal/store"
+	"github.com/loppo-llc/kojo/internal/tts"
 )
 
 // globalStore is the package-level handle used by the file-scoped helpers
@@ -1030,6 +1031,13 @@ func (st *agentStore) normalizeAgent(a *Agent) {
 	if migrated := NormalizeToolName(a.Tool); migrated != a.Tool {
 		st.logger.Debug("migrated legacy tool name", "agent", a.ID, "from", a.Tool, "to", migrated)
 		a.Tool = migrated
+	}
+
+	// Rewrite a retired Gemini TTS model to its replacement. Read-path
+	// only, like the migrations around it: the row keeps the old id until
+	// its next save.
+	if a.TTS != nil && (a.TTS.Provider == "" || a.TTS.Provider == tts.ProviderGemini) {
+		a.TTS.Model = tts.MigrateModel(a.TTS.Model)
 	}
 
 	// Migrate retired grok model ids to the current default. grok CLI
