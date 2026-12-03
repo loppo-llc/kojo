@@ -67,15 +67,22 @@ func acquireTTSSlot(w http.ResponseWriter, r *http.Request) (release func(), ok 
 }
 
 // ttsSynthesizeRequest is the POST body for /api/v1/agents/{id}/tts/synthesize.
+// Voice and StylePrompt override the agent's stored TTS config for this
+// one call: a nil StylePrompt uses the stored one, an empty string sends
+// no style at all.
 type ttsSynthesizeRequest struct {
-	Text   string `json:"text"`
-	Format string `json:"format,omitempty"` // "opus" | "mp3" | "wav"
+	Text        string  `json:"text"`
+	Format      string  `json:"format,omitempty"` // "opus" | "mp3" | "wav"
+	Voice       string  `json:"voice,omitempty"`
+	StylePrompt *string `json:"stylePrompt,omitempty"`
 }
 
 // ttsSynthesizeResponse describes the server-cached audio. Clients fetch
 // the audio bytes via GET /api/v1/tts/audio/<hash>.<ext> so the body of
 // this POST stays small (and so re-fetches go straight through the
-// browser HTTP cache).
+// browser HTTP cache). With ?raw=1 the synthesize call returns the audio
+// bytes instead, which is how an agent saves its own speech: the audio
+// route is Owner-only.
 type ttsSynthesizeResponse struct {
 	Hash   string `json:"hash"`
 	Format string `json:"format"`
@@ -100,9 +107,12 @@ func (s *Server) handleTTSSynthesize(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "agent not found")
 		return
 	}
-	if a.TTS == nil || !a.TTS.Enabled {
-		writeError(w, http.StatusForbidden, "tts_disabled", "tts is disabled for this agent")
-		return
+	// TTSConfig.Enabled only drives the chat UI's play controls. An
+	// explicit request — the agent speaking a line itself, or the Owner —
+	// synthesizes regardless, with provider defaults for anything unset.
+	var cfg agent.TTSConfig
+	if a.TTS != nil {
+		cfg = *a.TTS
 	}
 
 	var body ttsSynthesizeRequest
@@ -113,6 +123,24 @@ func (s *Server) handleTTSSynthesize(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(body.Text) == "" {
 		writeError(w, http.StatusBadRequest, "bad_request", "empty text")
 		return
+	}
+	if body.Voice != "" {
+		valid := tts.IsValidVoice(body.Voice)
+		if cfg.Provider == tts.ProviderGrok {
+			valid = tts.IsValidGrokVoice(body.Voice)
+		}
+		if !valid {
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid voice")
+			return
+		}
+		cfg.Voice = body.Voice
+	}
+	if body.StylePrompt != nil {
+		if len([]rune(*body.StylePrompt)) > 500 {
+			writeError(w, http.StatusBadRequest, "bad_request", "stylePrompt too long (max 500 runes)")
+			return
+		}
+		cfg.StylePrompt = *body.StylePrompt
 	}
 	format, ok := resolveTTSFormat(w, body.Format)
 	if !ok {
@@ -127,16 +155,29 @@ func (s *Server) handleTTSSynthesize(w http.ResponseWriter, r *http.Request) {
 
 	svc := s.ensureTTSService()
 	res, err := svc.Synthesize(r.Context(), tts.SynthesizeRequest{
-		Provider:    a.TTS.Provider,
-		Model:       a.TTS.Model,
-		Voice:       a.TTS.Voice,
-		StylePrompt: a.TTS.StylePrompt,
+		Provider:    cfg.Provider,
+		Model:       cfg.Model,
+		Voice:       cfg.Voice,
+		StylePrompt: cfg.StylePrompt,
 		Text:        body.Text,
 		Format:      format,
 	})
 	if err != nil {
 		s.logger.Warn("tts synthesize failed", "agent", id, "err", err)
 		writeError(w, http.StatusBadGateway, "tts_failed", err.Error())
+		return
+	}
+
+	if r.URL.Query().Get("raw") == "1" {
+		// The encoder may degrade (opus → mp3 → wav), so the caller
+		// learns the real container from Content-Type / X-Kojo-TTS-Format.
+		w.Header().Set("Content-Type", tts.MimeType(res.Format))
+		w.Header().Set("Content-Length", strconv.Itoa(len(res.AudioBytes)))
+		w.Header().Set("X-Kojo-TTS-Format", res.Format)
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(res.AudioBytes); err != nil {
+			s.logger.Debug("tts raw write failed", "err", err)
+		}
 		return
 	}
 
@@ -301,10 +342,9 @@ func (s *Server) handleTTSCapability(w http.ResponseWriter, r *http.Request) {
 		"models":           tts.Models,
 		"grokVoiceCatalog": grokVoices,
 		"defaults": map[string]string{
-			"model":       tts.DefaultModel,
-			"voice":       tts.DefaultVoice,
-			"stylePrompt": tts.DefaultStylePrompt,
-			"grokVoice":   tts.DefaultGrokVoice,
+			"model":     tts.DefaultModel,
+			"voice":     tts.DefaultVoice,
+			"grokVoice": tts.DefaultGrokVoice,
 		},
 	})
 }

@@ -264,6 +264,9 @@ export function AgentSettings() {
   const [ttsProvider, setTTSProvider] = useState<"gemini" | "grok">("gemini");
   const [ttsModel, setTTSModel] = useState("");
   const [ttsVoice, setTTSVoice] = useState("");
+  // Raw text of the custom voice ID field while it is being edited; null
+  // derives it from ttsVoice (shown only when outside the catalog).
+  const [ttsCustomVoiceDraft, setTTSCustomVoiceDraft] = useState<string | null>(null);
   const [ttsStylePrompt, setTTSStylePrompt] = useState("");
   const [ttsPreviewVoice, setTTSPreviewVoice] = useState<string | null>(null);
   const [ttsPreviewError, setTTSPreviewError] = useState("");
@@ -288,6 +291,12 @@ export function AgentSettings() {
           gender: v.gender ?? "",
           trait: v.trait,
         }));
+  // A gemini voice outside the 30-voice catalog: an Extended Voice Library
+  // id or a Voice Design / Replication voice typed into the custom field.
+  const geminiCustomVoice =
+    ttsProvider === "gemini" &&
+    ttsVoice !== "" &&
+    !(ttsCapability?.voiceCatalog ?? []).some((v) => v.name === ttsVoice);
 
   // and plays it. Concurrent preview clicks supersede the previous one.
   const playPreview = async (voiceName: string) => {
@@ -390,6 +399,7 @@ export function AgentSettings() {
     setTTSProvider(a.tts?.provider === "grok" ? "grok" : "gemini");
     setTTSModel(a.tts?.model ?? "");
     setTTSVoice(a.tts?.voice ?? "");
+    setTTSCustomVoiceDraft(null);
     setTTSStylePrompt(a.tts?.stylePrompt ?? "");
   };
   // Ref so the load effect (deps: [id]) can call the latest hydrate
@@ -2004,6 +2014,7 @@ export function AgentSettings() {
                     setTTSProvider(p);
                     // Voice ids don't cross providers — reset to default.
                     setTTSVoice("");
+                    setTTSCustomVoiceDraft(null);
                     setTTSPreviewError("");
                   }}
                 >
@@ -2043,7 +2054,13 @@ export function AgentSettings() {
                 }
                 error={ttsPreviewError || undefined}
               >
-                <Select value={ttsVoice} onChange={(e) => setTTSVoice(e.target.value)}>
+                <Select
+                  value={ttsVoice}
+                  onChange={(e) => {
+                    setTTSVoice(e.target.value);
+                    setTTSCustomVoiceDraft(null);
+                  }}
+                >
                   {ttsProvider === "grok" ? (
                     <>
                       <option value="">
@@ -2065,10 +2082,33 @@ export function AgentSettings() {
                           {v.name} ({v.gender || "?"}) — {v.trait}
                         </option>
                       ))}
+                      {geminiCustomVoice && (
+                        <option value={ttsVoice}>
+                          {ttsVoice} ({t("settings.customVoiceOption")})
+                        </option>
+                      )}
                     </>
                   )}
                 </Select>
               </Field>
+
+              {ttsProvider === "gemini" && (
+                <Field label={t("settings.customVoiceId")} help={t("settings.customVoiceIdHelp")}>
+                  <Input
+                    mono
+                    value={ttsCustomVoiceDraft ?? (geminiCustomVoice ? ttsVoice : "")}
+                    onChange={(e) => {
+                      setTTSCustomVoiceDraft(e.target.value);
+                      setTTSVoice(e.target.value.trim());
+                    }}
+                    placeholder="ja-jp-assistant-3 / voice_..."
+                    maxLength={128}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                  />
+                </Field>
+              )}
 
               {/* All-voices preview grid — lets the user audition every voice
                   without leaving the settings page. Each row stays compact
@@ -2084,6 +2124,7 @@ export function AgentSettings() {
                       key={v.name}
                       onClick={() => {
                         setTTSVoice(v.name);
+                        setTTSCustomVoiceDraft(null);
                         playPreview(v.name);
                       }}
                       className={`flex items-center justify-between rounded-md px-2 py-1.5 text-left text-[12px] hover:bg-hover ${
@@ -2152,7 +2193,7 @@ export function AgentSettings() {
                   mono
                   value={ttsStylePrompt}
                   onChange={(e) => setTTSStylePrompt(e.target.value)}
-                  placeholder={ttsCapability?.defaults.stylePrompt ?? t("settings.stylePromptPlaceholder")}
+                  placeholder={t("settings.stylePromptPlaceholder")}
                   rows={3}
                   maxLength={500}
                 />

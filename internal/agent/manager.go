@@ -1953,6 +1953,7 @@ func (m *Manager) Update(id string, cfg AgentUpdateConfig) (updated *Agent, retE
 	}
 	if toolChanged {
 		SyncModelSwitchSkillForTool(id, cp.Tool, m.logger)
+		SyncTTSSpeakSkillForTool(id, cp.Tool, m.logger)
 	}
 
 	// Mid-switch write recorded as a pending hub-local override: the
@@ -2194,6 +2195,7 @@ func (m *Manager) prepareChat(ctx context.Context, agentID, query string, indexN
 	// off or the last peer was dropped.
 	SyncDeviceSwitchSkillForTool(agentID, agentCopy.Tool, agentCopy.IsDeviceSwitchEnabled(), m.logger)
 	SyncModelSwitchSkillForTool(agentID, agentCopy.Tool, m.logger)
+	SyncTTSSpeakSkillForTool(agentID, agentCopy.Tool, m.logger)
 	// Older versions also installed kojo-attach as a project skill. A skill
 	// file is shared by every concurrent session in the agent directory, so it
 	// cannot be hidden for Slack without also racing WebUI turns. The system

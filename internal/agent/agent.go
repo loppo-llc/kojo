@@ -74,8 +74,9 @@ func (c *SlackBotConfig) ReactThread() bool { return c.RespondThread == nil || *
 // hand-edited agents.json with garbage values can't reach the synthesize
 // path.
 type TTSConfig struct {
-	// Enabled gates the TTS feature for this agent. Even when the per-
-	// browser auto-play toggle is on, a disabled agent never synthesizes.
+	// Enabled gates the chat UI's TTS controls for this agent: a disabled
+	// agent is never auto-played. An explicit synthesize request from the
+	// agent itself or the Owner still works.
 	Enabled bool `json:"enabled"`
 	// Provider selects the synthesis backend: "gemini" (default when empty)
 	// or "grok" (xAI). Grok ignores Model/StylePrompt.
@@ -83,12 +84,14 @@ type TTSConfig struct {
 	// Model is the Gemini TTS model id (e.g. "gemini-3.8-flash-lite-tts").
 	// Empty = use the kojo default. Unused when Provider is "grok".
 	Model string `json:"model,omitempty"`
-	// Voice picks a prebuilt voice. For gemini it must be one of the 30
-	// Gemini voices; for grok it is an xAI voice_id. Empty = provider default.
+	// Voice picks the voice. For gemini it is a catalog voice, an Extended
+	// Voice Library id, or a saved/one-shot custom voice ("voice_...",
+	// "voicekey_..."); for grok it is an xAI voice_id. Empty = provider default.
 	Voice string `json:"voice,omitempty"`
-	// StylePrompt is a free-form natural-language instruction prepended to
-	// the input ("落ち着いた日本語で淡々と…"). Empty = kojo default. Gemini
-	// only — grok has no free-text style field and ignores this.
+	// StylePrompt is a free-form natural-language delivery instruction
+	// ("落ち着いた日本語で淡々と…") sent as a speech_metadata annotation.
+	// Empty = no style, the voice's own delivery. Gemini only — grok has
+	// no free-text style field and ignores this.
 	StylePrompt string `json:"stylePrompt,omitempty"`
 }
 

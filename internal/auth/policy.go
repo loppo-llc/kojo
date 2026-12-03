@@ -563,6 +563,11 @@ func isSelfScopedRoute(method, sub string) bool {
 		// Agent reads/writes its own anchor.md workspace file (the
 		// optional persona anchor appended to the volatile-context tail).
 		return method == http.MethodGet || method == http.MethodPut
+	case "/tts/synthesize":
+		// Agent speaks a line in its own voice (kojo-tts-speak skill)
+		// and gets the audio back with ?raw=1. Self only — synthesis
+		// spends the Owner's provider credit.
+		return method == http.MethodPost
 	case "/checkin-file":
 		// Agent reads/writes its own checkin.md workspace file. GET
 		// surfaces DefaultCheckinContent when checkin.md is absent so

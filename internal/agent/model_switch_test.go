@@ -812,3 +812,31 @@ func TestSyncModelSwitchSkill_FollowsBackend(t *testing.T) {
 		t.Errorf("skill kept for a backend without skills: %v", err)
 	}
 }
+
+func TestSyncTTSSpeakSkill_FollowsBackend(t *testing.T) {
+	dir := t.TempDir()
+	logger := slog.Default()
+	path := func(root, name string) string {
+		return filepath.Join(dir, root, "skills", name, "SKILL.md")
+	}
+	syncBuiltinSkillAt(dir, ttsSpeakSkillDirName, extensionSkillRoot(ToolClaude), ttsSpeakSkillBodyPOSIX, logger)
+	syncModelSwitchSkillAt(dir, extensionSkillRoot(ToolClaude), modelSwitchSkillBodyPOSIX, logger)
+	got, err := os.ReadFile(path(".claude", ttsSpeakSkillDirName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "name: kojo-tts-speak") || !strings.Contains(string(got), "/tts/synthesize?raw=1") {
+		t.Errorf("unexpected skill body:\n%s", got)
+	}
+	// The two skills live side by side and move independently.
+	syncBuiltinSkillAt(dir, ttsSpeakSkillDirName, extensionSkillRoot(ToolCodex), ttsSpeakSkillBodyPOSIX, logger)
+	if _, err := os.Stat(path(".claude", ttsSpeakSkillDirName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stale tts skill kept: %v", err)
+	}
+	if _, err := os.Stat(path(".claude", modelSwitchSkillDirName)); err != nil {
+		t.Errorf("model-switch skill removed by tts sync: %v", err)
+	}
+	if _, err := os.Stat(path(".codex", ttsSpeakSkillDirName)); err != nil {
+		t.Error(err)
+	}
+}

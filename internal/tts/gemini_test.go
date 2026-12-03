@@ -165,6 +165,38 @@ func TestRetiredModelSynthesizesWithReplacement(t *testing.T) {
 	}
 }
 
+// An empty style sends no speech_metadata annotation at all, and a voice
+// outside the 30-voice catalog reaches the API unchanged.
+func TestEmptyStyleOmitsAnnotationAndPassesCustomVoice(t *testing.T) {
+	var gotBody map[string]any
+	withGeminiStub(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "completed",
+			"steps": []any{map[string]any{"content": []any{map[string]any{
+				"type": "audio", "mime_type": "audio/l16; rate=24000; channels=1", "data": base64.StdEncoding.EncodeToString([]byte{0, 0}),
+			}}}},
+		})
+	})
+	svc := NewService(func() (string, error) { return "k", nil }, nil)
+	if _, err := svc.Synthesize(context.Background(), SynthesizeRequest{
+		Voice: "ja-jp-assistant-3", StylePrompt: "  ", Text: "<sigh> スタイル無し", Format: "wav",
+	}); err != nil {
+		t.Fatalf("synthesize: %v", err)
+	}
+	part := gotBody["input"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)
+	if _, ok := part["annotations"]; ok {
+		t.Errorf("annotations sent for empty style: %v", part["annotations"])
+	}
+	if part["text"] != "<sigh> スタイル無し" {
+		t.Errorf("text = %q, vocal tag must survive sanitize", part["text"])
+	}
+	sc := gotBody["generation_config"].(map[string]any)["speech_config"].([]any)[0].(map[string]any)
+	if sc["voice"] != "ja-jp-assistant-3" {
+		t.Errorf("voice = %v", sc["voice"])
+	}
+}
+
 func TestMigrateModel(t *testing.T) {
 	for old := range retiredModels {
 		if IsValidModel(old) {

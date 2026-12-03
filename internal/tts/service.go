@@ -20,7 +20,7 @@ type SynthesizeRequest struct {
 	Provider    string // "" or "gemini" = Gemini; "grok" = xAI Grok
 	Model       string // "" = DefaultModel (gemini only; ignored for grok)
 	Voice       string // "" = DefaultVoice
-	StylePrompt string // "" = DefaultStylePrompt (gemini only; unused for grok)
+	StylePrompt string // "" = no style annotation (gemini only; unused for grok)
 	Text        string // raw, will be sanitized inside Synthesize
 	Format      string // "opus" | "mp3" | "wav"
 }
@@ -97,10 +97,10 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (*Synth
 	if !IsValidVoice(voice) {
 		return nil, fmt.Errorf("invalid voice: %q", voice)
 	}
+	// An empty style sends no speech_metadata annotation, leaving the
+	// delivery to the voice itself (Google recommends keeping a voice's
+	// permanent character in the voice and only short deltas in style).
 	style := strings.TrimSpace(req.StylePrompt)
-	if style == "" {
-		style = DefaultStylePrompt
-	}
 	format := req.Format
 	if format == "" {
 		format = "wav"

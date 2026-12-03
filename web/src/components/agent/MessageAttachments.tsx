@@ -13,6 +13,11 @@ import { isTextAttachment } from "./TextPreview";
 // File extension categories
 const IMAGE_EXTS = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
 const VIDEO_EXTS = /\.(mp4|webm|mov|avi|mkv|ogv|m4v|flv|wmv)$/i;
+const AUDIO_EXTS = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac)$/i;
+
+function isAudioAttachment(att: AgentMessageAttachment): boolean {
+  return att.mime.startsWith("audio/") || AUDIO_EXTS.test(att.name || att.path);
+}
 
 type MediaPreviewItem = {
   path: string;
@@ -187,6 +192,29 @@ export function AttachmentList({ attachments, isUser }: { attachments: AgentMess
                 <span className="max-w-[150px] truncate">{att.name}</span>
                 <span className="opacity-50">{formatSize(att.size)}</span>
               </button>
+            );
+          }
+          // Audio (e.g. a line an agent voiced with kojo-tts-speak) plays
+          // in place; the name links to the file for saving.
+          if (isAudioAttachment(att)) {
+            return (
+              <div
+                key={att.path}
+                className={`flex w-full max-w-[320px] flex-col gap-1 rounded-[10px] px-2 py-1.5 text-xs ${
+                  isUser ? "bg-copper/20 text-ink" : "bg-surface text-ink-dim"
+                }`}
+              >
+                <audio controls preload="metadata" src={url} className="h-9 w-full" />
+                <a
+                  href={url}
+                  download={att.name}
+                  className="flex items-center gap-1.5 no-underline hover:opacity-80"
+                  title={t("attach.downloadTitle", { name: att.name })}
+                >
+                  <span className="truncate">{att.name}</span>
+                  <span className="opacity-50">{formatSize(att.size)}</span>
+                </a>
+              </div>
             );
           }
           // Anything else: render as a download anchor so the

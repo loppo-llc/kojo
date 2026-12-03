@@ -26,7 +26,6 @@ export interface TTSCapability {
   defaults: {
     model: string;
     voice: string;
-    stylePrompt: string;
     grokVoice: string;
   };
 }

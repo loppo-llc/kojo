@@ -14,6 +14,7 @@ import (
 const modelSwitchSkillDirName = "kojo-switch-model"
 
 // modelSwitchSkillRoots lists every directory a backend reads skills from.
+// The other built-in skills (kojo-tts-speak) share it.
 var modelSwitchSkillRoots = []string{".claude", ".codex", ".opencode", ".agents"}
 
 const modelSwitchSkillHeader = `---
@@ -81,11 +82,18 @@ func SyncModelSwitchSkillForTool(agentID, tool string, logger *slog.Logger) {
 }
 
 func syncModelSwitchSkillAt(dir, active, body string, logger *slog.Logger) {
+	syncBuiltinSkillAt(dir, modelSwitchSkillDirName, active, body, logger)
+}
+
+// syncBuiltinSkillAt writes body as <dir>/<active>/skills/<name>/SKILL.md
+// and removes the skill from every other backend root, so a backend change
+// leaves no stale copy behind.
+func syncBuiltinSkillAt(dir, name, active, body string, logger *slog.Logger) {
 	for _, root := range modelSwitchSkillRoots {
-		skillDir := filepath.Join(dir, root, "skills", modelSwitchSkillDirName)
+		skillDir := filepath.Join(dir, root, "skills", name)
 		if root != active {
 			if err := os.RemoveAll(skillDir); err != nil && !errors.Is(err, os.ErrNotExist) {
-				logger.Warn("failed to remove model-switch skill", "dir", skillDir, "err", err)
+				logger.Warn("failed to remove built-in skill", "skill", name, "dir", skillDir, "err", err)
 			}
 			continue
 		}
@@ -95,11 +103,11 @@ func syncModelSwitchSkillAt(dir, active, body string, logger *slog.Logger) {
 			continue
 		}
 		if err := os.MkdirAll(skillDir, 0o755); err != nil {
-			logger.Warn("failed to create model-switch skill dir", "dir", skillDir, "err", err)
+			logger.Warn("failed to create built-in skill dir", "skill", name, "dir", skillDir, "err", err)
 			continue
 		}
 		if err := atomicfile.WriteBytes(skillPath, []byte(body), 0o644); err != nil {
-			logger.Warn("failed to write model-switch SKILL.md", "path", skillPath, "err", err)
+			logger.Warn("failed to write built-in SKILL.md", "skill", name, "path", skillPath, "err", err)
 		}
 	}
 }

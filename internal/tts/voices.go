@@ -1,5 +1,7 @@
 package tts
 
+import "regexp"
+
 // VoiceInfo pairs a voice id with the descriptive trait Google publishes
 // in the Gemini TTS docs and the gender label Google publishes for the
 // matching Cloud Text-to-Speech Chirp3-HD voice. Both are "official";
@@ -60,18 +62,19 @@ var Voices = func() []string {
 	return out
 }()
 
-// IsValidVoice reports whether the given name is in the canonical voice list.
+// voiceIDRe bounds the voice ids accepted for Gemini. Besides the 30
+// catalog voices, Gemini 3.8 TTS takes the Extended Voice Library ids
+// listed by GET /v1beta/voices (e.g. "ja-jp-assistant-3"), saved Voice
+// Design / Replication voices ("voice_...") and one-shot replication keys
+// ("voicekey_..."). Google documents no grammar for them, so this only
+// keeps the value a plain token; an unknown id surfaces as a 404 from the
+// API at synth time.
+var voiceIDRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+
+// IsValidVoice reports whether name is acceptable as a Gemini voice id.
 // Empty string is rejected.
 func IsValidVoice(name string) bool {
-	if name == "" {
-		return false
-	}
-	for _, v := range VoiceCatalog {
-		if v.Name == name {
-			return true
-		}
-	}
-	return false
+	return voiceIDRe.MatchString(name)
 }
 
 // Models is the set of TTS models we accept from clients.

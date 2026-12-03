@@ -1,6 +1,9 @@
 package agent
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateTTSProvider(t *testing.T) {
 	cases := []struct {
@@ -11,7 +14,10 @@ func TestValidateTTSProvider(t *testing.T) {
 		{"nil", nil, true},
 		{"empty provider gemini defaults", &TTSConfig{Voice: "Kore"}, true},
 		{"gemini explicit valid", &TTSConfig{Provider: "gemini", Voice: "Kore"}, true},
-		{"gemini invalid voice", &TTSConfig{Provider: "gemini", Voice: "eve"}, false},
+		{"gemini extended library voice", &TTSConfig{Provider: "gemini", Voice: "ja-jp-assistant-3"}, true},
+		{"gemini designed voice", &TTSConfig{Voice: "voice_abc123def456"}, true},
+		{"gemini invalid voice", &TTSConfig{Provider: "gemini", Voice: "bad voice!"}, false},
+		{"gemini overlong voice", &TTSConfig{Provider: "gemini", Voice: strings.Repeat("a", 129)}, false},
 		{"gemini invalid model", &TTSConfig{Provider: "gemini", Model: "bogus"}, false},
 		{"grok builtin voice", &TTSConfig{Provider: "grok", Voice: "eve"}, true},
 		{"grok voice case-insensitive", &TTSConfig{Provider: "grok", Voice: "Eve"}, true},

@@ -126,7 +126,11 @@ func TestAllowNonOwner_OwnerDeputy(t *testing.T) {
 		// None of it leaks to a plain agent.
 		{http.MethodGet, "/api/v1/sessions", plainP, false},
 		{http.MethodPost, "/api/v1/tts/preview", plainP, false},
-		{http.MethodPost, "/api/v1/agents/ag_x/tts/synthesize", plainP, false},
+		// Own-voice synthesis is self-scoped (kojo-tts-speak), never
+		// another agent's.
+		{http.MethodPost, "/api/v1/agents/ag_x/tts/synthesize", plainP, true},
+		{http.MethodPost, "/api/v1/agents/ag_y/tts/synthesize", plainP, false},
+		{http.MethodGet, "/api/v1/agents/ag_x/tts/synthesize", plainP, false},
 		{http.MethodPost, "/api/v1/system/restart", plainP, false},
 		// A plain agent is untouched by any of this.
 		{http.MethodPatch, "/api/v1/agents/ag_y", plainP, false},

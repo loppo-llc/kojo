@@ -804,8 +804,8 @@ const messages = {
   },
   "settings.stylePrompt": { ja: "スタイルプロンプト", en: "Style Prompt" },
   "settings.stylePromptHelpText": {
-    ja: "テキストの前に付ける自由記述プロンプト。[whispers]、[excited]、[laughs] などの音声タグをインラインで埋め込める。",
-    en: "Free-form prompt prepended to the text. Audio tags such as [whispers], [excited], [laughs] can be embedded inline.",
+    ja: "読み上げ全体の話し方を自由記述で指定する。空欄ならスタイル指定なし。笑い・ため息・間などは本文中に <laugh>、<sigh>、<short pause> のような英語タグで書く。",
+    en: "Free-form delivery instruction for the whole line. Leave empty for no style. Put laughs, sighs and pauses in the text itself as English tags such as <laugh>, <sigh>, <short pause>.",
   },
   "settings.stylePromptReference": { ja: "参考: ", en: "Reference: " },
   "settings.stylePromptGuide": {
@@ -813,9 +813,15 @@ const messages = {
     en: "Gemini TTS prompt guide",
   },
   "settings.stylePromptPlaceholder": {
-    ja: "落ち着いた日本語で、淡々と短く読み上げて。",
-    en: "Read in calm Japanese, plainly and briefly.",
+    ja: "空欄ならスタイル指定なし (声そのままで読む)。例: 落ち着いた日本語で、淡々と短く読み上げて。",
+    en: "Leave empty for no style (the voice reads as is). e.g. Read in calm Japanese, plainly and briefly.",
   },
+  "settings.customVoiceId": { ja: "カスタム voice ID", en: "Custom voice ID" },
+  "settings.customVoiceIdHelp": {
+    ja: "上のリストに無い voice を使うときに入れる。Extended Voice Library の id (例: ja-jp-assistant-3)、Voice Design / Replication で作った voice_... や voicekey_...。入れるとリストより優先。",
+    en: "For a voice not in the list above: an Extended Voice Library id (e.g. ja-jp-assistant-3) or a Voice Design / Replication voice (voice_..., voicekey_...). Overrides the list.",
+  },
+  "settings.customVoiceOption": { ja: "カスタム", en: "custom" },
   "settings.ffmpegWarn": {
     ja: "ffmpeg が見つからない — WAV 出力のみ。ffmpeg を入れると Opus/MP3 (はるかに小さい) が使える。",
     en: "ffmpeg not detected — only WAV output is available. Install ffmpeg to enable Opus/MP3 (much smaller).",
