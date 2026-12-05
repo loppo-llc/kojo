@@ -25,6 +25,7 @@ import (
 	"github.com/loppo-llc/kojo/internal/agent"
 	"github.com/loppo-llc/kojo/internal/auth"
 	"github.com/loppo-llc/kojo/internal/blob"
+	"github.com/loppo-llc/kojo/internal/cloudbackup"
 	"github.com/loppo-llc/kojo/internal/configdir"
 	"github.com/loppo-llc/kojo/internal/eventbus"
 	"github.com/loppo-llc/kojo/internal/extpkg"
@@ -363,6 +364,7 @@ type Server struct {
 	// swaps for GET/POST /api/v1/system/update. Nil (tests, unsupported
 	// wiring) degrades GET to {"supported":false} and POST to 501.
 	updateChecker *selfupdate.Checker
+	cloudBackup   *cloudbackup.Manager
 
 	// hubBinary* memoize the SHA-256 of the Hub executable advertised
 	// in hub-info and served by GET /api/v1/peers/binary. Guarded by
@@ -488,6 +490,10 @@ type Config struct {
 	// (GET returns supported:false; POST returns 501). cmd/kojo always
 	// wires one so the API answers even when the periodic loop is off.
 	UpdateChecker *selfupdate.Checker
+
+	// CloudBackup manages encrypted restic snapshots of kojo's state and
+	// provider transcripts. Nil disables /api/v1/system/cloud-backup* (501).
+	CloudBackup *cloudbackup.Manager
 }
 
 func New(cfg Config) *Server {
@@ -554,6 +560,7 @@ func New(cfg Config) *Server {
 		version:              cfg.Version,
 		repoDir:              cfg.RepoDir,
 		updateChecker:        cfg.UpdateChecker,
+		cloudBackup:          cfg.CloudBackup,
 		unsafePeer:           cfg.Unsafe,
 		externalChatRelays:   newExternalChatRelayRegistry(),
 		thumbPurgeDone:       make(chan struct{}),
@@ -814,6 +821,9 @@ func (s *Server) registerRoutes(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("POST /api/v1/system/rebuild", s.handleSystemRebuild)
 	mux.HandleFunc("GET /api/v1/system/update", s.handleSystemUpdateStatus)
 	mux.HandleFunc("POST /api/v1/system/update", s.handleSystemUpdate)
+	mux.HandleFunc("GET /api/v1/system/cloud-backup", s.handleCloudBackupStatus)
+	mux.HandleFunc("PUT /api/v1/system/cloud-backup", s.handleCloudBackupUpdate)
+	mux.HandleFunc("POST /api/v1/system/cloud-backup/run", s.handleCloudBackupRun)
 	mux.HandleFunc("GET /api/v1/sessions", s.handleListSessions)
 	mux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)
 	mux.HandleFunc("GET /api/v1/sessions/{id}", s.handleGetSession)

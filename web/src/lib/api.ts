@@ -1,4 +1,4 @@
-import { get, post, del, patch, upload, putWithIfMatch } from "./httpClient";
+import { get, post, put, del, patch, upload, putWithIfMatch } from "./httpClient";
 import { appendTokenQuery } from "./auth";
 
 export interface SessionInfo {
@@ -40,6 +40,46 @@ export interface CustomOpenCodePreset {
   baseURL: string;
   keyOptional?: boolean;
   portConfigurable?: boolean;
+}
+
+export interface CloudBackupStatus {
+  enabled: boolean;
+  repo: string;
+  dailyHourLocal: number;
+  includeProviderTranscripts: boolean;
+  keepDaily: number;
+  keepWeekly: number;
+  keepMonthly: number;
+  s3AccessKeyId: string;
+  s3SecretAccessKey: string;
+  resticPassword: string;
+  s3AccessKeyIdConfigured: boolean;
+  s3SecretAccessKeyConfigured: boolean;
+  resticPasswordConfigured: boolean;
+  running: boolean;
+  lastSuccessAt?: string;
+  lastAttemptAt?: string;
+  lastError?: string;
+  lastSnapshotId?: string;
+  bytesAdded: number;
+  lastPruneAt?: string;
+  lastDurationMs?: number;
+  nextRunAt?: string;
+  resticAvailable: boolean;
+  resticPath?: string;
+}
+
+export interface CloudBackupUpdate {
+  enabled?: boolean;
+  repo?: string;
+  dailyHourLocal?: number;
+  includeProviderTranscripts?: boolean;
+  keepDaily?: number;
+  keepWeekly?: number;
+  keepMonthly?: number;
+  s3AccessKeyId?: string;
+  s3SecretAccessKey?: string;
+  resticPassword?: string;
 }
 
 export interface DirEntry {
@@ -127,6 +167,11 @@ export const api = {
     rebuild: () => post<{ status: string; output?: string }>("/api/v1/system/rebuild"),
     // Gracefully drains in-flight turns then re-execs the daemon.
     restart: () => post<{ status: string; version?: string }>("/api/v1/system/restart"),
+    cloudBackup: {
+      get: () => get<CloudBackupStatus>("/api/v1/system/cloud-backup"),
+      update: (body: CloudBackupUpdate) => put<CloudBackupStatus>("/api/v1/system/cloud-backup", body),
+      run: () => post<{ status: string; running: boolean }>("/api/v1/system/cloud-backup/run"),
+    },
   },
 
   dirSuggest: (prefix: string, peerId?: string) =>

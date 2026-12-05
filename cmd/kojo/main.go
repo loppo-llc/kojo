@@ -26,6 +26,7 @@ import (
 	"github.com/loppo-llc/kojo/internal/agent"
 	"github.com/loppo-llc/kojo/internal/auth"
 	"github.com/loppo-llc/kojo/internal/blob"
+	"github.com/loppo-llc/kojo/internal/cloudbackup"
 	"github.com/loppo-llc/kojo/internal/configdir"
 	"github.com/loppo-llc/kojo/internal/eventbus"
 	"github.com/loppo-llc/kojo/internal/notify"
@@ -102,6 +103,12 @@ func main() {
 	cleanKeepLatest := flag.Int("clean-keep-latest", 3, "with --clean snapshots: always keep at least N most-recent successful snapshots regardless of age")
 	cleanForce := flag.Bool("clean-force", false, "with --clean v0: skip the v0-manifest divergence guard (operator has confirmed v0 was edited post-migration)")
 	cleanMinAgeDays := flag.Int("clean-min-age-days", 7, "with --clean v0-trash: only purge trash dirs whose timestamp is older than N days (default 7; pass 0 to purge every age, which defeats the soft-delete recovery window)")
+	_ = flag.Bool("restore-cloud-backup", false, "restore an encrypted restic cloud backup snapshot (supports --snapshot <id|latest> and --target-dir <empty-dir>)")
+	_ = flag.String("target-dir", "", "with --restore-cloud-backup: restore into an empty directory without touching live configdir")
+
+	if hasRestoreCloudBackupFlag(os.Args[1:]) {
+		os.Exit(runRestoreCloudBackupFromArgs(os.Args[1:]))
+	}
 
 	flag.Parse()
 
@@ -1012,6 +1019,17 @@ func main() {
 	updateClient := selfupdate.NewClient(version)
 	updateChecker := selfupdate.NewChecker(updateClient, version, logger)
 
+	var cloudBackupMgr *cloudbackup.Manager
+	if !*peerMode && agentMgr != nil && agentMgr.Store() != nil {
+		cloudBackupMgr = cloudbackup.NewManager(cloudbackup.ManagerOptions{
+			Store:       agentMgr.Store(),
+			KEK:         pendingSyncKEK,
+			ConfigDir:   resolvedDir,
+			KojoVersion: version,
+			Logger:      logger,
+		})
+	}
+
 	srv := server.New(server.Config{
 		Addr:           fmt.Sprintf(":%d", *port),
 		DevMode:        *dev,
@@ -1049,6 +1067,7 @@ func main() {
 		// every caller to Guest and 403 the API).
 		Unsafe:        *unsafePeer || *noAuth,
 		UpdateChecker: updateChecker,
+		CloudBackup:   cloudBackupMgr,
 	})
 	if *unsafePeer {
 		logger.Warn("kojo: --unsafe set; tailnet identity disabled. Inter-peer endpoints are open to anyone reachable on the listener.")
@@ -1773,6 +1792,9 @@ func main() {
 	go agentMgr.ConsumeRestartWake(version, bootTime)
 	go agentMgr.ConsumeModelSwitchWakes(bootTime)
 	go srv.RunNativeGoalRecovery(ctx)
+	if cloudBackupMgr != nil {
+		cloudBackupMgr.Start(ctx)
+	}
 
 	<-ctx.Done()
 	agentMgr.PreserveNativeGoalsOnShutdown()
@@ -1805,6 +1827,9 @@ func main() {
 	}
 	if blobScrubber != nil {
 		blobScrubber.Stop()
+	}
+	if cloudBackupMgr != nil {
+		cloudBackupMgr.Stop()
 	}
 
 	// Drain HTTP listeners + in-flight handlers BEFORE releasing

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { ApiKeysSection } from "./globalsettings/ApiKeysSection";
 import { ArchivedAgentsSection } from "./globalsettings/ArchivedAgentsSection";
 import { ChatPreferencesSection } from "./globalsettings/ChatPreferencesSection";
+import { CloudBackupSection } from "./globalsettings/CloudBackupSection";
 import { ExternalAgentsSection } from "./globalsettings/ExternalAgentsSection";
 import { ExtensionsSection } from "./globalsettings/ExtensionsSection";
 import { PeersSection } from "./globalsettings/PeersSection";
@@ -84,6 +85,7 @@ export function GlobalSettings() {
         <ExternalAgentsSection setError={setError} flashSuccess={flashSuccess} />
         <PeersSection setError={setError} flashSuccess={flashSuccess} />
         <ArchivedAgentsSection setError={setError} flashSuccess={flashSuccess} />
+        <CloudBackupSection setError={setError} flashSuccess={flashSuccess} />
         <SystemSection setError={setError} />
 
         {error && <Banner tone="error">{error}</Banner>}
