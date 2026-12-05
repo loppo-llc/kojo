@@ -372,6 +372,19 @@ func (m *Manager) execute(ctx context.Context) error {
 
 	m.logger.Info("cloudbackup: starting backup", "repo", cfg.Repo, "includeProviderTranscripts", cfg.IncludeProviderTranscripts)
 
+	cacheDir := filepath.Join(m.configDir, "run", "restic-cache")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		return fail(fmt.Errorf("cloudbackup: mkdir restic cache: %w", err))
+	}
+
+	initialized, err := m.runner.EnsureRepo(ctx, resticBin, cfg.Repo, secrets, cacheDir)
+	if err != nil {
+		return fail(err)
+	}
+	if initialized {
+		m.logger.Info("cloudbackup: initialized new restic repository", "repo", cfg.Repo)
+	}
+
 	stageRes, err := StageDatabases(ctx, StageOptions{
 		ConfigDir:                  m.configDir,
 		HomeDir:                    m.homeDir,
@@ -390,11 +403,6 @@ func (m *Manager) execute(ctx context.Context) error {
 	}
 	if err != nil {
 		return fail(err)
-	}
-
-	cacheDir := filepath.Join(m.configDir, "run", "restic-cache")
-	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-		return fail(fmt.Errorf("cloudbackup: mkdir restic cache: %w", err))
 	}
 
 	excludes := BuildExcludePatterns(m.configDir, m.homeDir, stageRes.Dir, cfg.IncludeProviderTranscripts)

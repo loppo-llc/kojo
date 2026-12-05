@@ -21,6 +21,10 @@ type stubCloudRunner struct {
 	block chan struct{}
 }
 
+func (s *stubCloudRunner) EnsureRepo(ctx context.Context, resticBin, repo string, secrets cloudbackup.Secrets, cacheDir string) (bool, error) {
+	return false, nil
+}
+
 func (s *stubCloudRunner) Backup(ctx context.Context, resticBin, repo string, secrets cloudbackup.Secrets, cacheDir string, excludes, paths []string) (cloudbackup.BackupResult, error) {
 	if s.block != nil {
 		<-s.block

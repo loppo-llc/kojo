@@ -294,6 +294,10 @@ type fakeRunner struct {
 	backupErr   error
 }
 
+func (f *fakeRunner) EnsureRepo(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string) (bool, error) {
+	return false, nil
+}
+
 func (f *fakeRunner) Backup(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, excludes, paths []string) (BackupResult, error) {
 	if f.backupBlock != nil {
 		<-f.backupBlock
@@ -341,6 +345,157 @@ exit 3
 	}
 	if !strings.Contains(res.Warning, "root-owned/a.jsonl") {
 		t.Fatalf("expected unreadable item in warning, got %q", res.Warning)
+	}
+}
+
+func TestExecResticEnsureRepoExitCodeDispatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test")
+	}
+
+	makeScript := func(t *testing.T, probeExit int) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		logFile := filepath.Join(dir, "calls.log")
+		script := filepath.Join(dir, "fake-restic.sh")
+		body := "#!/bin/sh\n" +
+			"echo \"$*\" >> \"" + logFile + "\"\n" +
+			"if [ \"$1\" = \"cat\" ] && [ \"$2\" = \"config\" ]; then\n" +
+			"  echo 'probe-output' >&2\n" +
+			"  exit " + string(rune('0'+probeExit/10)) + string(rune('0'+probeExit%10)) + "\n" +
+			"fi\n" +
+			"if [ \"$1\" = \"init\" ]; then\n" +
+			"  exit 0\n" +
+			"fi\n" +
+			"exit 99\n"
+		if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return script, logFile
+	}
+
+	ctx := context.Background()
+	runner := ExecResticRunner{}
+	secs := Secrets{ResticPassword: "pw"}
+
+	// Exit 0: already initialized, init must NOT be called.
+	s0, log0 := makeScript(t, 0)
+	inited, err := runner.EnsureRepo(ctx, s0, "/tmp/r", secs, "")
+	if err != nil || inited {
+		t.Fatalf("exit 0: inited=%v err=%v, want false/nil", inited, err)
+	}
+	b0, _ := os.ReadFile(log0)
+	if strings.Contains(string(b0), "init") {
+		t.Fatalf("exit 0 must not call init; calls:\n%s", string(b0))
+	}
+
+	// Exit 10: uninitialized, init MUST be called.
+	s10, log10 := makeScript(t, 10)
+	inited, err = runner.EnsureRepo(ctx, s10, "/tmp/r", secs, "")
+	if err != nil || !inited {
+		t.Fatalf("exit 10: inited=%v err=%v, want true/nil", inited, err)
+	}
+	b10, _ := os.ReadFile(log10)
+	if !strings.Contains(string(b10), "cat config --no-lock") || !strings.Contains(string(b10), "\ninit\n") {
+		t.Fatalf("exit 10 expected cat config --no-lock then init; calls:\n%s", string(b10))
+	}
+
+	// Exit 1 and Exit 12: must return error and NOT call init.
+	for _, code := range []int{1, 12} {
+		sc, logc := makeScript(t, code)
+		inited, err = runner.EnsureRepo(ctx, sc, "/tmp/r", secs, "")
+		if err == nil || inited {
+			t.Fatalf("exit %d: expected error and inited=false, got inited=%v err=%v", code, inited, err)
+		}
+		bc, _ := os.ReadFile(logc)
+		if strings.Contains(string(bc), "init") {
+			t.Fatalf("exit %d must NOT call init; calls:\n%s", code, string(bc))
+		}
+	}
+}
+
+func TestRealResticEnsureRepoAutoInitAndWrongPassword(t *testing.T) {
+	resticBin, err := ResolveResticPath("")
+	if err != nil {
+		t.Skipf("restic not installed: %v", err)
+	}
+
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	cfgDir := filepath.Join(home, ".config", "kojo-v1")
+	emptyRepo := filepath.Join(root, "brand-new-empty-repo")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(emptyRepo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	st, kek := openTestStore(t, cfgDir)
+	ctx := context.Background()
+
+	// Do NOT run `restic init` manually — Manager.RunNow must auto-init the empty repo.
+	mgr := NewManager(ManagerOptions{
+		Store:       st,
+		KEK:         kek,
+		ConfigDir:   cfgDir,
+		HomeDir:     home,
+		KojoVersion: "v0.test",
+		ResticPath:  resticBin,
+	})
+	enabled := true
+	goodPW := "correct-repo-password"
+	includeTranscripts := false
+	if _, err := mgr.UpdateConfig(ctx, UpdateRequest{
+		Enabled:                    &enabled,
+		Repo:                       &emptyRepo,
+		IncludeProviderTranscripts: &includeTranscripts,
+		ResticPassword:             &goodPW,
+	}); err != nil {
+		t.Fatalf("UpdateConfig: %v", err)
+	}
+
+	if err := mgr.RunNow(ctx); err != nil {
+		t.Fatalf("first RunNow on empty repo should auto-init and succeed: %v", err)
+	}
+	view, err := mgr.Status(ctx)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if view.LastSnapshotID == "" || view.LastError != "" {
+		t.Fatalf("unexpected status after auto-init backup: %+v", view)
+	}
+
+	// Capture repo config bytes after auto-init to verify wrong password does not re-init.
+	cfgBytesBefore, err := os.ReadFile(filepath.Join(emptyRepo, "config"))
+	if err != nil {
+		t.Fatalf("read repo config after auto-init: %v", err)
+	}
+
+	// Re-checking with good password must report already initialized (initialized=false).
+	inited, err := (ExecResticRunner{}).EnsureRepo(ctx, resticBin, emptyRepo, Secrets{ResticPassword: goodPW}, filepath.Join(root, "cache"))
+	if err != nil || inited {
+		t.Fatalf("EnsureRepo on existing repo: inited=%v err=%v, want false/nil", inited, err)
+	}
+
+	// Wrong password must fail (exit 12) and MUST NOT run restic init or alter repo config.
+	wrongPW := "wrong-repo-password"
+	if _, err := mgr.UpdateConfig(ctx, UpdateRequest{ResticPassword: &wrongPW}); err != nil {
+		t.Fatalf("UpdateConfig wrong password: %v", err)
+	}
+	err = mgr.RunNow(ctx)
+	if err == nil {
+		t.Fatalf("RunNow with wrong password unexpectedly succeeded")
+	}
+	if !strings.Contains(err.Error(), "exit status 12") && !strings.Contains(strings.ToLower(err.Error()), "wrong password") {
+		t.Fatalf("expected exit 12 / wrong password error, got: %v", err)
+	}
+	cfgBytesAfter, err := os.ReadFile(filepath.Join(emptyRepo, "config"))
+	if err != nil {
+		t.Fatalf("read repo config after wrong-password run: %v", err)
+	}
+	if string(cfgBytesBefore) != string(cfgBytesAfter) {
+		t.Fatalf("repo config changed on wrong password attempt")
 	}
 }
 

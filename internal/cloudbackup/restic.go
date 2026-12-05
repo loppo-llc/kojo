@@ -177,6 +177,7 @@ type resticSummaryMsg struct {
 
 // ResticRunner executes restic commands. Swappable in tests.
 type ResticRunner interface {
+	EnsureRepo(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string) (initialized bool, err error)
 	Backup(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, excludes, paths []string) (BackupResult, error)
 	Forget(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, cfg Config, prune bool) error
 	Restore(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir, snapshotID, targetDir string, includes []string) error
@@ -184,6 +185,36 @@ type ResticRunner interface {
 
 // ExecResticRunner runs the real restic CLI via os/exec.
 type ExecResticRunner struct{}
+
+// EnsureRepo probes the repository with `restic cat config --no-lock`.
+// Exit 0 means the repository already exists; exit 10 means it is
+// uninitialized and triggers `restic init`; any other error (including exit 1
+// or exit 12 wrong password) is returned without touching the repository.
+func (ExecResticRunner) EnsureRepo(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string) (bool, error) {
+	env := buildResticEnv(repo, secrets, cacheDir)
+
+	probe := exec.CommandContext(ctx, resticBin, "cat", "config", "--no-lock")
+	probe.Env = env
+	out, err := probe.CombinedOutput()
+	if err == nil {
+		return false, nil
+	}
+
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 10 {
+		initCmd := exec.CommandContext(ctx, resticBin, "init")
+		initCmd.Env = env
+		initOut, initErr := initCmd.CombinedOutput()
+		if initErr != nil {
+			tail := sanitizeSecrets(tailString(string(initOut), maxErrTailBytes), secrets)
+			return false, fmt.Errorf("restic init failed: %w: %s", initErr, tail)
+		}
+		return true, nil
+	}
+
+	tail := sanitizeSecrets(tailString(string(out), maxErrTailBytes), secrets)
+	return false, fmt.Errorf("restic repository check failed: %w: %s", err, tail)
+}
 
 func (ExecResticRunner) Backup(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, excludes, paths []string) (BackupResult, error) {
 	args := []string{
