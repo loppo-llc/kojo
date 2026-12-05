@@ -357,6 +357,11 @@ export function CloudBackupSection({ setError, flashSuccess }: Props) {
                 <span className="text-ink">{formatTimestamp(status.nextRunAt)}</span>
               </div>
             )}
+            {status.lastWarning && (
+              <Banner tone="warn" className="mt-2">
+                {status.lastWarning}
+              </Banner>
+            )}
             {status.lastError && (
               <Banner tone="error" className="mt-2">
                 {status.lastError}

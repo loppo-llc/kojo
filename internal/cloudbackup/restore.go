@@ -21,6 +21,9 @@ type RestoreOptions struct {
 	// When empty, restores into live ConfigDir and HomeDir (caller MUST hold the
 	// configdir lock so a running daemon cannot be overwritten).
 	TargetDir  string
+	// Include optionally narrows a --target-dir restore to matching restic paths
+	// (e.g. for fast partial recovery drills). Always includes stage manifest.
+	Include    []string
 	ConfigDir  string
 	HomeDir    string
 	Repo       string
@@ -78,15 +81,21 @@ func Restore(ctx context.Context, opts RestoreOptions) (RestoreResult, error) {
 		if err != nil {
 			return RestoreResult{}, err
 		}
-		if err := runner.Restore(ctx, resticBin, opts.Repo, opts.Secrets, "", snapshotID, targetDir); err != nil {
+		includes := append([]string(nil), opts.Include...)
+		partial := len(includes) > 0
+		if partial {
+			// Always include the stage manifest so any included staged DBs can be verified and placed.
+			includes = append(includes, "**/cloudbackup-stage-*/manifest.json")
+		}
+		if err := runner.Restore(ctx, resticBin, opts.Repo, opts.Secrets, "", snapshotID, targetDir, includes); err != nil {
 			return RestoreResult{}, err
 		}
-		stageDir, manifest, err := findAndVerifyStage(targetDir)
+		stageDir, manifest, err := findAndVerifyStage(targetDir, partial)
 		if err != nil {
 			return RestoreResult{}, err
 		}
 		restoredConfigDir, restoredHomeDir := resolveRestoredRoots(targetDir, stageDir, manifest)
-		count, err := placeStagedDatabases(stageDir, manifest, restoredConfigDir, restoredHomeDir)
+		count, err := placeStagedDatabases(stageDir, manifest, restoredConfigDir, restoredHomeDir, partial)
 		if err != nil {
 			return RestoreResult{}, err
 		}
@@ -94,6 +103,7 @@ func Restore(ctx context.Context, opts RestoreOptions) (RestoreResult, error) {
 			"targetDir", targetDir,
 			"configDir", restoredConfigDir,
 			"databases", count,
+			"partial", partial,
 		)
 		return RestoreResult{
 			SnapshotID:        snapshotID,
@@ -106,6 +116,9 @@ func Restore(ctx context.Context, opts RestoreOptions) (RestoreResult, error) {
 	}
 
 	// Case 2: Live restore into ConfigDir and HomeDir.
+	if len(opts.Include) > 0 {
+		return RestoreResult{}, errors.New("cloudbackup restore: --include is only supported with --target-dir")
+	}
 	if opts.ConfigDir == "" {
 		return RestoreResult{}, errors.New("cloudbackup restore: configDir is required for live restore")
 	}
@@ -118,10 +131,10 @@ func Restore(ctx context.Context, opts RestoreOptions) (RestoreResult, error) {
 		return RestoreResult{}, fmt.Errorf("cloudbackup restore: chmod temp dir: %w", err)
 	}
 
-	if err := runner.Restore(ctx, resticBin, opts.Repo, opts.Secrets, "", snapshotID, tmpDir); err != nil {
+	if err := runner.Restore(ctx, resticBin, opts.Repo, opts.Secrets, "", snapshotID, tmpDir, nil); err != nil {
 		return RestoreResult{}, err
 	}
-	stageDir, manifest, err := findAndVerifyStage(tmpDir)
+	stageDir, manifest, err := findAndVerifyStage(tmpDir, false)
 	if err != nil {
 		return RestoreResult{}, err
 	}
@@ -142,7 +155,7 @@ func Restore(ctx context.Context, opts RestoreOptions) (RestoreResult, error) {
 	}
 
 	// Place verified SQLite databases into live ConfigDir and HomeDir.
-	count, err := placeStagedDatabases(stageDir, manifest, opts.ConfigDir, homeDir)
+	count, err := placeStagedDatabases(stageDir, manifest, opts.ConfigDir, homeDir, false)
 	if err != nil {
 		return RestoreResult{}, err
 	}
@@ -193,7 +206,7 @@ func prepareEmptyTargetDir(dir string) (string, error) {
 	return abs, nil
 }
 
-func findAndVerifyStage(root string) (string, StageManifest, error) {
+func findAndVerifyStage(root string, allowMissing bool) (string, StageManifest, error) {
 	var stageDirs []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -237,6 +250,9 @@ func findAndVerifyStage(root string) (string, StageManifest, error) {
 		}
 		sum, size, err := sha256File(src)
 		if err != nil {
+			if allowMissing && errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			return "", StageManifest{}, fmt.Errorf("cloudbackup restore: read staged db %s: %w", entry.StageRelPath, err)
 		}
 		if size != entry.Size {
@@ -289,12 +305,17 @@ func mapRestoredPath(targetDir, origAbs string) string {
 	return filepath.Join(targetDir, filepath.FromSlash(rest))
 }
 
-func placeStagedDatabases(stageDir string, m StageManifest, configDst, homeDst string) (int, error) {
+func placeStagedDatabases(stageDir string, m StageManifest, configDst, homeDst string, allowMissing bool) (int, error) {
 	placed := 0
 	for _, entry := range m.Databases {
 		src, err := safeJoinUnder(stageDir, entry.StageRelPath)
 		if err != nil {
 			return placed, fmt.Errorf("cloudbackup restore: bad stage path %q: %w", entry.StageRelPath, err)
+		}
+		if allowMissing {
+			if _, serr := os.Stat(src); errors.Is(serr, fs.ErrNotExist) {
+				continue
+			}
 		}
 		var base string
 		switch entry.OriginKind {

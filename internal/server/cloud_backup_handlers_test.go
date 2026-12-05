@@ -32,7 +32,7 @@ func (s *stubCloudRunner) Forget(ctx context.Context, resticBin, repo string, se
 	return nil
 }
 
-func (s *stubCloudRunner) Restore(ctx context.Context, resticBin, repo string, secrets cloudbackup.Secrets, cacheDir, snapshotID, targetDir string) error {
+func (s *stubCloudRunner) Restore(ctx context.Context, resticBin, repo string, secrets cloudbackup.Secrets, cacheDir, snapshotID, targetDir string, includes []string) error {
 	return nil
 }
 

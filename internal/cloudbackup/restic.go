@@ -158,6 +158,7 @@ type BackupResult struct {
 	FilesNew        int64
 	FilesChanged    int64
 	FilesUnmodified int64
+	Warning         string
 }
 
 type resticSummaryMsg struct {
@@ -168,13 +169,17 @@ type resticSummaryMsg struct {
 	FilesNew        int64  `json:"files_new"`
 	FilesChanged    int64  `json:"files_changed"`
 	FilesUnmodified int64  `json:"files_unmodified"`
+	Item            string `json:"item"`
+	Error           *struct {
+		Message string `json:"message"`
+	} `json:"error"`
 }
 
 // ResticRunner executes restic commands. Swappable in tests.
 type ResticRunner interface {
 	Backup(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, excludes, paths []string) (BackupResult, error)
 	Forget(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, cfg Config, prune bool) error
-	Restore(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir, snapshotID, targetDir string) error
+	Restore(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir, snapshotID, targetDir string, includes []string) error
 }
 
 // ExecResticRunner runs the real restic CLI via os/exec.
@@ -199,11 +204,18 @@ func (ExecResticRunner) Backup(ctx context.Context, resticBin, repo string, secr
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
-	summary, hasSummary := parseResticBackupSummary(stdout.Bytes())
+	summary, hasSummary, readErrItems := parseResticBackupOutput(stdout.Bytes(), stderr.Bytes())
 	if err != nil {
-		// Exit code 3 means restic created a snapshot but some files could not
-		// be read. Treat as error so missing/unreadable files are surfaced rather
-		// than silently producing incomplete backups.
+		// Exit code 3 means restic created a complete snapshot of every
+		// readable file, while skipping one or more unreadable items (for
+		// example, root-owned files under ~/.claude/projects or ephemeral
+		// files deleted mid-scan). Record it as a warning so retention and
+		// daily scheduling continue rather than failing the whole backup.
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 3 && hasSummary && summary.SnapshotID != "" {
+			summary.Warning = sanitizeSecrets(formatUnreadableWarning(readErrItems), secrets)
+			return summary, nil
+		}
 		tail := sanitizeSecrets(tailString(stderr.String(), maxErrTailBytes), secrets)
 		if tail == "" {
 			tail = sanitizeSecrets(tailString(stdout.String(), maxErrTailBytes), secrets)
@@ -244,17 +256,24 @@ func (ExecResticRunner) Forget(ctx context.Context, resticBin, repo string, secr
 	return nil
 }
 
-func (ExecResticRunner) Restore(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir, snapshotID, targetDir string) error {
+func (ExecResticRunner) Restore(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir, snapshotID, targetDir string, includes []string) error {
 	if snapshotID == "" {
 		snapshotID = "latest"
 	}
+	// --no-lock allows restores with read-only S3/B2 keys that cannot write lock objects.
 	args := []string{
 		"restore",
+		"--no-lock",
 		snapshotID,
 		"--target", targetDir,
 	}
 	if snapshotID == "latest" {
 		args = append(args, "--tag", SnapshotTag)
+	}
+	for _, inc := range includes {
+		if strings.TrimSpace(inc) != "" {
+			args = append(args, "--include", inc)
+		}
 	}
 	cmd := exec.CommandContext(ctx, resticBin, args...)
 	cmd.Env = buildResticEnv(repo, secrets, cacheDir)
@@ -300,38 +319,73 @@ func buildResticEnv(repo string, secrets Secrets, cacheDir string) []string {
 	return env
 }
 
-func parseResticBackupSummary(out []byte) (BackupResult, bool) {
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	// Allow long JSON lines (e.g. error/status lines with long paths).
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+func parseResticBackupOutput(stdout, stderr []byte) (BackupResult, bool, []string) {
 	var res BackupResult
 	found := false
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 || line[0] != '{' {
-			continue
-		}
-		var msg resticSummaryMsg
-		if err := json.Unmarshal(line, &msg); err != nil {
-			continue
-		}
-		if msg.MessageType == "summary" {
-			bytesAdded := msg.DataAddedPacked
-			if bytesAdded == 0 {
-				bytesAdded = msg.DataAdded
+	seenItems := map[string]bool{}
+	var unreadable []string
+
+	scanStream := func(data []byte) {
+		sc := bufio.NewScanner(bytes.NewReader(data))
+		// Allow long JSON lines (e.g. error/status lines with long paths).
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			line := bytes.TrimSpace(sc.Bytes())
+			if len(line) == 0 || line[0] != '{' {
+				continue
 			}
-			res = BackupResult{
-				SnapshotID:      msg.SnapshotID,
-				BytesAdded:      bytesAdded,
-				BytesAddedPack:  msg.DataAddedPacked,
-				FilesNew:        msg.FilesNew,
-				FilesChanged:    msg.FilesChanged,
-				FilesUnmodified: msg.FilesUnmodified,
+			var msg resticSummaryMsg
+			if err := json.Unmarshal(line, &msg); err != nil {
+				continue
 			}
-			found = true
+			switch msg.MessageType {
+			case "summary":
+				bytesAdded := msg.DataAddedPacked
+				if bytesAdded == 0 {
+					bytesAdded = msg.DataAdded
+				}
+				res = BackupResult{
+					SnapshotID:      msg.SnapshotID,
+					BytesAdded:      bytesAdded,
+					BytesAddedPack:  msg.DataAddedPacked,
+					FilesNew:        msg.FilesNew,
+					FilesChanged:    msg.FilesChanged,
+					FilesUnmodified: msg.FilesUnmodified,
+				}
+				found = true
+			case "error":
+				item := strings.TrimSpace(msg.Item)
+				if item == "" && msg.Error != nil {
+					item = strings.TrimSpace(msg.Error.Message)
+				}
+				if item != "" && !seenItems[item] {
+					seenItems[item] = true
+					unreadable = append(unreadable, item)
+				}
+			}
 		}
 	}
-	return res, found
+	scanStream(stdout)
+	scanStream(stderr)
+	return res, found, unreadable
+}
+
+func formatUnreadableWarning(items []string) string {
+	if len(items) == 0 {
+		return "snapshot created with unreadable source files (restic exit 3)"
+	}
+	const maxListed = 5
+	shown := items
+	extra := 0
+	if len(items) > maxListed {
+		shown = items[:maxListed]
+		extra = len(items) - maxListed
+	}
+	msg := fmt.Sprintf("snapshot created, skipped %d unreadable item(s): %s", len(items), strings.Join(shown, ", "))
+	if extra > 0 {
+		msg += fmt.Sprintf(" (+%d more)", extra)
+	}
+	return msg
 }
 
 func tailString(s string, max int) string {

@@ -60,6 +60,7 @@ export interface CloudBackupStatus {
   lastSuccessAt?: string;
   lastAttemptAt?: string;
   lastError?: string;
+  lastWarning?: string;
   lastSnapshotId?: string;
   bytesAdded: number;
   lastPruneAt?: string;

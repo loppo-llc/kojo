@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -313,8 +314,34 @@ func (f *fakeRunner) Forget(ctx context.Context, resticBin, repo string, secrets
 	return nil
 }
 
-func (f *fakeRunner) Restore(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir, snapshotID, targetDir string) error {
+func (f *fakeRunner) Restore(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir, snapshotID, targetDir string, includes []string) error {
 	return nil
+}
+
+func TestExecResticBackupHandlesExit3WithSummary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test")
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-restic-exit3.sh")
+	body := `#!/bin/sh
+echo '{"message_type":"error","error":{"message":"permission denied"},"item":"/home/u/.claude/projects/root-owned/a.jsonl"}' >&2
+echo '{"message_type":"summary","snapshot_id":"snapexit3abcd","data_added":1234,"data_added_packed":567}'
+exit 3
+`
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	res, err := (ExecResticRunner{}).Backup(context.Background(), script, "/tmp/r", Secrets{ResticPassword: "pw"}, "", nil, []string{dir})
+	if err != nil {
+		t.Fatalf("expected warning-only success on exit 3 with summary, got err: %v", err)
+	}
+	if res.SnapshotID != "snapexit3abcd" || res.BytesAdded != 567 {
+		t.Fatalf("unexpected backup result: %+v", res)
+	}
+	if !strings.Contains(res.Warning, "root-owned/a.jsonl") {
+		t.Fatalf("expected unreadable item in warning, got %q", res.Warning)
+	}
 }
 
 func TestManagerSingleFlightAndPruneCadence(t *testing.T) {

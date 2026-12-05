@@ -38,6 +38,14 @@ func hasRestoreCloudBackupFlag(args []string) bool {
 	return false
 }
 
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
 func runRestoreCloudBackupFromArgs(args []string) int {
 	fsFlags := flag.NewFlagSet("kojo --restore-cloud-backup", flag.ContinueOnError)
 	fsFlags.SetOutput(os.Stderr)
@@ -46,11 +54,13 @@ func runRestoreCloudBackupFromArgs(args []string) int {
 		snapshotID string
 		targetDir  string
 		cfgDirFlag string
+		includes   stringSliceFlag
 	)
 	fsFlags.BoolVar(&doRestore, "restore-cloud-backup", false, "restore an encrypted restic cloud backup snapshot")
 	fsFlags.StringVar(&snapshotID, "snapshot", "latest", "restic snapshot ID to restore (default: latest)")
 	fsFlags.StringVar(&targetDir, "target-dir", "", "restore into an empty directory (drill/inspection mode; skips live overwrite)")
 	fsFlags.StringVar(&cfgDirFlag, "config-dir", "", "override kojo config directory path")
+	fsFlags.Var(&includes, "include", "with --target-dir: restic --include pattern (repeatable for partial restore drills)")
 
 	if err := fsFlags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -60,10 +70,10 @@ func runRestoreCloudBackupFromArgs(args []string) int {
 	}
 	applyConfigDirFlag(cfgDirFlag)
 	logger := newCLILogger(slog.LevelInfo)
-	return runRestoreCloudBackupCommand(logger, configdir.Path(), snapshotID, targetDir)
+	return runRestoreCloudBackupCommand(logger, configdir.Path(), snapshotID, targetDir, includes)
 }
 
-func runRestoreCloudBackupCommand(logger *slog.Logger, configDirPath, snapshotID, targetDir string) int {
+func runRestoreCloudBackupCommand(logger *slog.Logger, configDirPath, snapshotID, targetDir string, includes []string) int {
 	if configDirPath == "" {
 		configDirPath = configdir.Path()
 	}
@@ -111,6 +121,7 @@ func runRestoreCloudBackupCommand(logger *slog.Logger, configDirPath, snapshotID
 	res, err := cloudbackup.Restore(ctx, cloudbackup.RestoreOptions{
 		SnapshotID: snapshotID,
 		TargetDir:  targetDir,
+		Include:    includes,
 		ConfigDir:  configDirPath,
 		HomeDir:    homeDir,
 		Repo:       repo,

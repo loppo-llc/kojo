@@ -184,6 +184,7 @@ func (m *Manager) Status(ctx context.Context) (StatusView, error) {
 		LastSuccessAt:               stVal.LastSuccessAt,
 		LastAttemptAt:               stVal.LastAttemptAt,
 		LastError:                   stVal.LastError,
+		LastWarning:                 stVal.LastWarning,
 		LastSnapshotID:              stVal.LastSnapshotID,
 		BytesAdded:                  stVal.BytesAdded,
 		LastPruneAt:                 stVal.LastPruneAt,
@@ -409,7 +410,14 @@ func (m *Manager) execute(ctx context.Context) error {
 	stVal.LastSnapshotID = backupRes.SnapshotID
 	stVal.BytesAdded = backupRes.BytesAdded
 	stVal.LastError = ""
+	stVal.LastWarning = backupRes.Warning
 	stVal.LastDurationMs = now.Sub(started).Milliseconds()
+	if backupRes.Warning != "" {
+		m.logger.Warn("cloudbackup: backup completed with warnings",
+			"snapshotId", backupRes.SnapshotID,
+			"warning", backupRes.Warning,
+		)
+	}
 	if err := SaveState(context.Background(), m.store, stVal); err != nil {
 		m.logger.Warn("cloudbackup: failed to persist success state", "err", err)
 	}

@@ -42,7 +42,7 @@ func TestRestoreCloudBackupRefusesLockedLiveConfigDir(t *testing.T) {
 	t.Setenv("RESTIC_REPOSITORY", "/tmp/nonexistent-repo")
 	t.Setenv("RESTIC_PASSWORD", "test-pass")
 
-	code := runRestoreCloudBackupCommand(slog.Default(), dir, "latest", "")
+	code := runRestoreCloudBackupCommand(slog.Default(), dir, "latest", "", nil)
 	if code == 0 {
 		t.Fatalf("expected non-zero exit when configdir lock is held")
 	}

@@ -95,6 +95,7 @@ type State struct {
 	LastSuccessAt  string `json:"lastSuccessAt,omitempty"`
 	LastAttemptAt  string `json:"lastAttemptAt,omitempty"`
 	LastError      string `json:"lastError,omitempty"`
+	LastWarning    string `json:"lastWarning,omitempty"`
 	LastSnapshotID string `json:"lastSnapshotId,omitempty"`
 	BytesAdded     int64  `json:"bytesAdded"`
 	LastPruneAt    string `json:"lastPruneAt,omitempty"`
@@ -139,6 +140,7 @@ type StatusView struct {
 	LastSuccessAt  string `json:"lastSuccessAt,omitempty"`
 	LastAttemptAt  string `json:"lastAttemptAt,omitempty"`
 	LastError      string `json:"lastError,omitempty"`
+	LastWarning    string `json:"lastWarning,omitempty"`
 	LastSnapshotID string `json:"lastSnapshotId,omitempty"`
 	BytesAdded     int64  `json:"bytesAdded"`
 	LastPruneAt    string `json:"lastPruneAt,omitempty"`
