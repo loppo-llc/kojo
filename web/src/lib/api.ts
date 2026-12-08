@@ -45,6 +45,7 @@ export interface CustomOpenCodePreset {
 export interface CloudBackupStatus {
   enabled: boolean;
   repo: string;
+  s3Region: string;
   dailyHourLocal: number;
   includeProviderTranscripts: boolean;
   keepDaily: number;
@@ -73,6 +74,7 @@ export interface CloudBackupStatus {
 export interface CloudBackupUpdate {
   enabled?: boolean;
   repo?: string;
+  s3Region?: string;
   dailyHourLocal?: number;
   includeProviderTranscripts?: boolean;
   keepDaily?: number;

@@ -54,12 +54,14 @@ func runRestoreCloudBackupFromArgs(args []string) int {
 		snapshotID string
 		targetDir  string
 		cfgDirFlag string
+		s3Region   string
 		includes   stringSliceFlag
 	)
 	fsFlags.BoolVar(&doRestore, "restore-cloud-backup", false, "restore an encrypted restic cloud backup snapshot")
 	fsFlags.StringVar(&snapshotID, "snapshot", "latest", "restic snapshot ID to restore (default: latest)")
 	fsFlags.StringVar(&targetDir, "target-dir", "", "restore into an empty directory (drill/inspection mode; skips live overwrite)")
 	fsFlags.StringVar(&cfgDirFlag, "config-dir", "", "override kojo config directory path")
+	fsFlags.StringVar(&s3Region, "s3-region", "", "override S3 signing region (AWS_DEFAULT_REGION)")
 	fsFlags.Var(&includes, "include", "with --target-dir: restic --include pattern (repeatable for partial restore drills)")
 
 	if err := fsFlags.Parse(args); err != nil {
@@ -70,10 +72,10 @@ func runRestoreCloudBackupFromArgs(args []string) int {
 	}
 	applyConfigDirFlag(cfgDirFlag)
 	logger := newCLILogger(slog.LevelInfo)
-	return runRestoreCloudBackupCommand(logger, configdir.Path(), snapshotID, targetDir, includes)
+	return runRestoreCloudBackupCommand(logger, configdir.Path(), snapshotID, targetDir, strings.TrimSpace(s3Region), includes)
 }
 
-func runRestoreCloudBackupCommand(logger *slog.Logger, configDirPath, snapshotID, targetDir string, includes []string) int {
+func runRestoreCloudBackupCommand(logger *slog.Logger, configDirPath, snapshotID, targetDir, s3RegionFlag string, includes []string) int {
 	if configDirPath == "" {
 		configDirPath = configdir.Path()
 	}
@@ -81,11 +83,14 @@ func runRestoreCloudBackupCommand(logger *slog.Logger, configDirPath, snapshotID
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 
-	repo, secrets, err := resolveCloudBackupCredentials(ctx, configDirPath)
+	repo, s3Region, secrets, err := resolveCloudBackupCredentials(ctx, configDirPath)
 	if err != nil {
 		logger.Error("restore-cloud-backup: failed to load credentials", "err", err)
 		fmt.Fprintf(os.Stderr, "\nrestore-cloud-backup: %v\n\n", err)
 		return 1
+	}
+	if s3RegionFlag != "" {
+		s3Region = s3RegionFlag
 	}
 
 	// Live restore (no --target-dir): refuse if target configdir is a symlink
@@ -125,6 +130,7 @@ func runRestoreCloudBackupCommand(logger *slog.Logger, configDirPath, snapshotID
 		ConfigDir:  configDirPath,
 		HomeDir:    homeDir,
 		Repo:       repo,
+		S3Region:   s3Region,
 		Secrets:    secrets,
 		Logger:     logger,
 	})
@@ -150,15 +156,19 @@ func runRestoreCloudBackupCommand(logger *slog.Logger, configDirPath, snapshotID
 // environment variables first (disaster-recovery workflow on a clean machine
 // using the off-site recovery env file), falling back to kojo's local encrypted
 // KV store when kojo.db + auth/kek.bin are present (local drill workflow).
-func resolveCloudBackupCredentials(ctx context.Context, configDirPath string) (string, cloudbackup.Secrets, error) {
+func resolveCloudBackupCredentials(ctx context.Context, configDirPath string) (string, string, cloudbackup.Secrets, error) {
 	repo := strings.TrimSpace(os.Getenv("RESTIC_REPOSITORY"))
+	s3Region := strings.TrimSpace(os.Getenv("AWS_DEFAULT_REGION"))
+	if s3Region == "" {
+		s3Region = strings.TrimSpace(os.Getenv("AWS_REGION"))
+	}
 	secrets := cloudbackup.Secrets{
 		S3AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
 		S3SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
 		ResticPassword:    os.Getenv("RESTIC_PASSWORD"),
 	}
 
-	needFallback := repo == "" || secrets.ResticPassword == "" ||
+	needFallback := repo == "" || s3Region == "" || secrets.ResticPassword == "" ||
 		(strings.HasPrefix(repo, "s3:") && (secrets.S3AccessKeyID == "" || secrets.S3SecretAccessKey == ""))
 
 	if needFallback && configDirPath != "" {
@@ -167,9 +177,14 @@ func resolveCloudBackupCredentials(ctx context.Context, configDirPath string) (s
 		if _, err := os.Stat(dbPath); err == nil {
 			if st, err := store.Open(ctx, store.Options{ConfigDir: configDirPath, ReadOnly: true}); err == nil {
 				defer st.Close()
-				if repo == "" {
-					if cfg, cerr := cloudbackup.LoadConfig(ctx, st); cerr == nil && cfg.Repo != "" {
-						repo = cfg.Repo
+				if repo == "" || s3Region == "" {
+					if cfg, cerr := cloudbackup.LoadConfig(ctx, st); cerr == nil {
+						if repo == "" && cfg.Repo != "" {
+							repo = cfg.Repo
+						}
+						if s3Region == "" && cfg.S3Region != "" {
+							s3Region = cfg.S3Region
+						}
 					}
 				}
 				if kek, kerr := os.ReadFile(kekPath); kerr == nil && len(kek) == secretcrypto.KEKSize {
@@ -190,10 +205,10 @@ func resolveCloudBackupCredentials(ctx context.Context, configDirPath string) (s
 	}
 
 	if repo == "" {
-		return "", cloudbackup.Secrets{}, errors.New("RESTIC_REPOSITORY not set and not found in local kojo config")
+		return "", "", cloudbackup.Secrets{}, errors.New("RESTIC_REPOSITORY not set and not found in local kojo config")
 	}
 	if secrets.ResticPassword == "" {
-		return "", cloudbackup.Secrets{}, errors.New("RESTIC_PASSWORD not set and not found in local kojo config")
+		return "", "", cloudbackup.Secrets{}, errors.New("RESTIC_PASSWORD not set and not found in local kojo config")
 	}
-	return repo, secrets, nil
+	return repo, s3Region, secrets, nil
 }

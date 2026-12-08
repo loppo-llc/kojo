@@ -172,6 +172,7 @@ func (m *Manager) Status(ctx context.Context) (StatusView, error) {
 	view := StatusView{
 		Enabled:                     cfg.Enabled,
 		Repo:                        cfg.Repo,
+		S3Region:                    cfg.S3Region,
 		DailyHourLocal:              cfg.DailyHourLocal,
 		IncludeProviderTranscripts:  cfg.IncludeProviderTranscripts,
 		KeepDaily:                   cfg.KeepDaily,
@@ -219,6 +220,9 @@ func (m *Manager) UpdateConfig(ctx context.Context, req UpdateRequest) (StatusVi
 	}
 	if req.Repo != nil {
 		cfg.Repo = strings.TrimSpace(*req.Repo)
+	}
+	if req.S3Region != nil {
+		cfg.S3Region = strings.TrimSpace(*req.S3Region)
 	}
 	if req.DailyHourLocal != nil {
 		cfg.DailyHourLocal = *req.DailyHourLocal
@@ -377,7 +381,7 @@ func (m *Manager) execute(ctx context.Context) error {
 		return fail(fmt.Errorf("cloudbackup: mkdir restic cache: %w", err))
 	}
 
-	initialized, err := m.runner.EnsureRepo(ctx, resticBin, cfg.Repo, secrets, cacheDir)
+	initialized, err := m.runner.EnsureRepo(ctx, resticBin, cfg.Repo, cfg.S3Region, secrets, cacheDir)
 	if err != nil {
 		return fail(err)
 	}
@@ -408,7 +412,7 @@ func (m *Manager) execute(ctx context.Context) error {
 	excludes := BuildExcludePatterns(m.configDir, m.homeDir, stageRes.Dir, cfg.IncludeProviderTranscripts)
 	paths := BuildBackupPaths(m.configDir, m.homeDir, stageRes.Dir, cfg.IncludeProviderTranscripts)
 
-	backupRes, err := m.runner.Backup(ctx, resticBin, cfg.Repo, secrets, cacheDir, excludes, paths)
+	backupRes, err := m.runner.Backup(ctx, resticBin, cfg.Repo, cfg.S3Region, secrets, cacheDir, excludes, paths)
 	if err != nil {
 		return fail(err)
 	}
@@ -431,7 +435,7 @@ func (m *Manager) execute(ctx context.Context) error {
 	}
 
 	doPrune := ShouldRunPrune(stVal, now)
-	if err := m.runner.Forget(ctx, resticBin, cfg.Repo, secrets, cacheDir, cfg, doPrune); err != nil {
+	if err := m.runner.Forget(ctx, resticBin, cfg.Repo, cfg.S3Region, secrets, cacheDir, cfg, doPrune); err != nil {
 		stVal.LastError = "backup succeeded, retention failed: " + err.Error()
 		if saveErr := SaveState(context.Background(), m.store, stVal); saveErr != nil {
 			m.logger.Warn("cloudbackup: failed to persist forget error state", "err", saveErr)

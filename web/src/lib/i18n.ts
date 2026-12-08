@@ -1741,8 +1741,17 @@ const messages = {
   },
   "gs.cloudBackupRepo": { ja: "restic リポジトリ", en: "Restic repository" },
   "gs.cloudBackupRepoHelp": {
-    ja: "例: s3:https://s3.us-west-004.backblazeb2.com/bucket/restic",
-    en: "e.g. s3:https://s3.us-west-004.backblazeb2.com/bucket/restic",
+    ja: "S3 互換エンドポイント等（例: s3:https://s3.example.com/bucket/kojo — AWS S3 / Cloudflare R2 / Backblaze B2 / MinIO など）",
+    en: "S3-compatible endpoint or restic repo URL (e.g. s3:https://s3.example.com/bucket/kojo — AWS S3, Cloudflare R2, Backblaze B2, MinIO, etc.)",
+  },
+  "gs.cloudBackupRegion": { ja: "S3 リージョン (任意)", en: "S3 Region (optional)" },
+  "gs.cloudBackupRegionHelp": {
+    ja: "署名にリージョン指定が必要な S3 互換ストレージ向け（AWS_DEFAULT_REGION）。空欄なら自動判定。",
+    en: "Sets AWS_DEFAULT_REGION for S3-compatible providers requiring an explicit signing region. Leave empty for auto-detection.",
+  },
+  "gs.cloudBackupRegionPlaceholder": {
+    ja: "空欄で自動 (例: ap-northeast-1, auto)",
+    en: "Auto (e.g. us-east-1, ap-northeast-1, auto)",
   },
   "gs.cloudBackupHour": { ja: "毎日実行時刻 (ローカル)", en: "Daily schedule (local)" },
   "gs.cloudBackupIncludeTranscripts": {

@@ -36,6 +36,7 @@ const (
 type Config struct {
 	Enabled                    bool   `json:"enabled"`
 	Repo                       string `json:"repo"`
+	S3Region                   string `json:"s3Region,omitempty"`
 	DailyHourLocal             int    `json:"dailyHourLocal"`
 	IncludeProviderTranscripts bool   `json:"includeProviderTranscripts"`
 	KeepDaily                  int    `json:"keepDaily"`
@@ -60,6 +61,9 @@ func DefaultConfig() Config {
 func (c Config) Validate() error {
 	if strings.ContainsAny(c.Repo, "\r\n\x00") {
 		return errors.New("repo must not contain control characters")
+	}
+	if strings.ContainsAny(c.S3Region, "\r\n\x00 \t") {
+		return errors.New("s3Region must not contain whitespace or control characters")
 	}
 	if c.Enabled && strings.TrimSpace(c.Repo) == "" {
 		return errors.New("repo is required when cloud backup is enabled")
@@ -108,6 +112,7 @@ type State struct {
 type UpdateRequest struct {
 	Enabled                    *bool   `json:"enabled,omitempty"`
 	Repo                       *string `json:"repo,omitempty"`
+	S3Region                   *string `json:"s3Region,omitempty"`
 	DailyHourLocal             *int    `json:"dailyHourLocal,omitempty"`
 	IncludeProviderTranscripts *bool   `json:"includeProviderTranscripts,omitempty"`
 	KeepDaily                  *int    `json:"keepDaily,omitempty"`
@@ -123,6 +128,7 @@ type UpdateRequest struct {
 type StatusView struct {
 	Enabled                    bool   `json:"enabled"`
 	Repo                       string `json:"repo"`
+	S3Region                   string `json:"s3Region"`
 	DailyHourLocal             int    `json:"dailyHourLocal"`
 	IncludeProviderTranscripts bool   `json:"includeProviderTranscripts"`
 	KeepDaily                  int    `json:"keepDaily"`

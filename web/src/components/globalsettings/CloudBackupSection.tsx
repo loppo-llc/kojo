@@ -44,6 +44,7 @@ export function CloudBackupSection({ setError, flashSuccess }: Props) {
   // Form fields (kept separate from live status so background polling never clobbers edits).
   const [enabled, setEnabled] = useState(false);
   const [repo, setRepo] = useState("");
+  const [s3Region, setS3Region] = useState("");
   const [dailyHourLocal, setDailyHourLocal] = useState(4);
   const [includeProviderTranscripts, setIncludeProviderTranscripts] = useState(true);
   const [keepDaily, setKeepDaily] = useState(14);
@@ -60,6 +61,7 @@ export function CloudBackupSection({ setError, flashSuccess }: Props) {
   const syncFormFromStatus = useCallback((s: CloudBackupStatus) => {
     setEnabled(s.enabled);
     setRepo(s.repo);
+    setS3Region(s.s3Region ?? "");
     setDailyHourLocal(s.dailyHourLocal);
     setIncludeProviderTranscripts(s.includeProviderTranscripts);
     setKeepDaily(s.keepDaily);
@@ -117,6 +119,7 @@ export function CloudBackupSection({ setError, flashSuccess }: Props) {
       const payload: CloudBackupUpdate = {
         enabled,
         repo: repo.trim(),
+        s3Region: s3Region.trim(),
         dailyHourLocal,
         includeProviderTranscripts,
         keepDaily: Number.isFinite(keepDaily) ? keepDaily : 14,
@@ -195,7 +198,21 @@ export function CloudBackupSection({ setError, flashSuccess }: Props) {
             mono
             value={repo}
             onChange={(e) => setRepo(e.target.value)}
-            placeholder="s3:https://s3.us-west-004.backblazeb2.com/..."
+            placeholder="s3:https://s3.example.com/bucket/kojo"
+          />
+        </Field>
+
+        <Field
+          label={t("gs.cloudBackupRegion")}
+          htmlFor="gs-cb-region"
+          help={t("gs.cloudBackupRegionHelp")}
+        >
+          <Input
+            id="gs-cb-region"
+            mono
+            value={s3Region}
+            onChange={(e) => setS3Region(e.target.value)}
+            placeholder={t("gs.cloudBackupRegionPlaceholder")}
           />
         </Field>
 

@@ -294,11 +294,11 @@ type fakeRunner struct {
 	backupErr   error
 }
 
-func (f *fakeRunner) EnsureRepo(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string) (bool, error) {
+func (f *fakeRunner) EnsureRepo(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir string) (bool, error) {
 	return false, nil
 }
 
-func (f *fakeRunner) Backup(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, excludes, paths []string) (BackupResult, error) {
+func (f *fakeRunner) Backup(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir string, excludes, paths []string) (BackupResult, error) {
 	if f.backupBlock != nil {
 		<-f.backupBlock
 	}
@@ -311,14 +311,14 @@ func (f *fakeRunner) Backup(ctx context.Context, resticBin, repo string, secrets
 	return BackupResult{SnapshotID: "snap12345678", BytesAdded: 4096}, nil
 }
 
-func (f *fakeRunner) Forget(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, cfg Config, prune bool) error {
+func (f *fakeRunner) Forget(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir string, cfg Config, prune bool) error {
 	f.mu.Lock()
 	f.forgetCalls = append(f.forgetCalls, prune)
 	f.mu.Unlock()
 	return nil
 }
 
-func (f *fakeRunner) Restore(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir, snapshotID, targetDir string, includes []string) error {
+func (f *fakeRunner) Restore(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir, snapshotID, targetDir string, includes []string) error {
 	return nil
 }
 
@@ -336,7 +336,7 @@ exit 3
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	res, err := (ExecResticRunner{}).Backup(context.Background(), script, "/tmp/r", Secrets{ResticPassword: "pw"}, "", nil, []string{dir})
+	res, err := (ExecResticRunner{}).Backup(context.Background(), script, "/tmp/r", "", Secrets{ResticPassword: "pw"}, "", nil, []string{dir})
 	if err != nil {
 		t.Fatalf("expected warning-only success on exit 3 with summary, got err: %v", err)
 	}
@@ -380,7 +380,7 @@ func TestExecResticEnsureRepoExitCodeDispatch(t *testing.T) {
 
 	// Exit 0: already initialized, init must NOT be called.
 	s0, log0 := makeScript(t, 0)
-	inited, err := runner.EnsureRepo(ctx, s0, "/tmp/r", secs, "")
+	inited, err := runner.EnsureRepo(ctx, s0, "/tmp/r", "", secs, "")
 	if err != nil || inited {
 		t.Fatalf("exit 0: inited=%v err=%v, want false/nil", inited, err)
 	}
@@ -391,7 +391,7 @@ func TestExecResticEnsureRepoExitCodeDispatch(t *testing.T) {
 
 	// Exit 10: uninitialized, init MUST be called.
 	s10, log10 := makeScript(t, 10)
-	inited, err = runner.EnsureRepo(ctx, s10, "/tmp/r", secs, "")
+	inited, err = runner.EnsureRepo(ctx, s10, "/tmp/r", "", secs, "")
 	if err != nil || !inited {
 		t.Fatalf("exit 10: inited=%v err=%v, want true/nil", inited, err)
 	}
@@ -403,7 +403,7 @@ func TestExecResticEnsureRepoExitCodeDispatch(t *testing.T) {
 	// Exit 1 and Exit 12: must return error and NOT call init.
 	for _, code := range []int{1, 12} {
 		sc, logc := makeScript(t, code)
-		inited, err = runner.EnsureRepo(ctx, sc, "/tmp/r", secs, "")
+		inited, err = runner.EnsureRepo(ctx, sc, "/tmp/r", "", secs, "")
 		if err == nil || inited {
 			t.Fatalf("exit %d: expected error and inited=false, got inited=%v err=%v", code, inited, err)
 		}
@@ -473,7 +473,7 @@ func TestRealResticEnsureRepoAutoInitAndWrongPassword(t *testing.T) {
 	}
 
 	// Re-checking with good password must report already initialized (initialized=false).
-	inited, err := (ExecResticRunner{}).EnsureRepo(ctx, resticBin, emptyRepo, Secrets{ResticPassword: goodPW}, filepath.Join(root, "cache"))
+	inited, err := (ExecResticRunner{}).EnsureRepo(ctx, resticBin, emptyRepo, "", Secrets{ResticPassword: goodPW}, filepath.Join(root, "cache"))
 	if err != nil || inited {
 		t.Fatalf("EnsureRepo on existing repo: inited=%v err=%v, want false/nil", inited, err)
 	}
@@ -628,7 +628,7 @@ func TestRealResticBackupAndRestoreRoundTrip(t *testing.T) {
 	// Initialize local restic repository.
 	pw := "unit-test-restic-pass"
 	initCmd := exec.Command(resticBin, "init")
-	initCmd.Env = buildResticEnv(repoDir, Secrets{ResticPassword: pw}, filepath.Join(root, "cache"))
+	initCmd.Env = buildResticEnv(repoDir, "", Secrets{ResticPassword: pw}, filepath.Join(root, "cache"))
 	if out, err := initCmd.CombinedOutput(); err != nil {
 		t.Fatalf("restic init: %v\n%s", err, out)
 	}
@@ -663,7 +663,7 @@ func TestRealResticBackupAndRestoreRoundTrip(t *testing.T) {
 
 	// Verify exclusions in the created restic snapshot.
 	lsCmd := exec.Command(resticBin, "ls", "latest")
-	lsCmd.Env = buildResticEnv(repoDir, Secrets{ResticPassword: pw}, filepath.Join(root, "cache"))
+	lsCmd.Env = buildResticEnv(repoDir, "", Secrets{ResticPassword: pw}, filepath.Join(root, "cache"))
 	lsOut, err := lsCmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("restic ls: %v\n%s", err, lsOut)
@@ -758,5 +758,64 @@ func TestRealResticBackupAndRestoreRoundTrip(t *testing.T) {
 	}
 	if v := querySingleText(t, filepath.Join(liveHome, ".codex", "state_5.sqlite"), "SELECT val FROM state"); v != "codex-row" {
 		t.Fatalf("live restored codex db = %q", v)
+	}
+}
+
+func TestS3RegionConfigAndEnv(t *testing.T) {
+	t.Setenv("AWS_DEFAULT_REGION", "stale-default")
+	t.Setenv("AWS_REGION", "stale-region")
+
+	// Empty s3Region drops inherited AWS region env vars cleanly.
+	envEmpty := buildResticEnv("s3:https://s3.example.com/bucket/kojo", "", Secrets{ResticPassword: "pw"}, "")
+	for _, kv := range envEmpty {
+		if strings.HasPrefix(kv, "AWS_DEFAULT_REGION=") || strings.HasPrefix(kv, "AWS_REGION=") {
+			t.Fatalf("expected inherited region vars to be dropped when s3Region is empty, got %q", kv)
+		}
+	}
+
+	// Non-empty s3Region injects AWS_DEFAULT_REGION and drops inherited AWS_REGION.
+	envSet := buildResticEnv("s3:https://s3.example.com/bucket/kojo", "ap-northeast-1", Secrets{ResticPassword: "pw"}, "")
+	found := false
+	for _, kv := range envSet {
+		if strings.HasPrefix(kv, "AWS_REGION=") {
+			t.Fatalf("expected AWS_REGION to be dropped, got %q", kv)
+		}
+		if kv == "AWS_DEFAULT_REGION=ap-northeast-1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected AWS_DEFAULT_REGION=ap-northeast-1 in restic env")
+	}
+
+	// Validation rejects whitespace/control chars in S3Region.
+	bad := DefaultConfig()
+	bad.S3Region = "ap-northeast-1 extra"
+	if err := bad.Validate(); err == nil {
+		t.Fatalf("expected validation error for whitespace in S3Region")
+	}
+
+	// Persist and read back through Manager.
+	dir := t.TempDir()
+	st, kek := openTestStore(t, dir)
+	ctx := context.Background()
+	mgr := NewManager(ManagerOptions{Store: st, KEK: kek, ConfigDir: dir, HomeDir: dir})
+	repo := "s3:https://s3.example.com/bucket/kojo"
+	region := "  auto  "
+	view, err := mgr.UpdateConfig(ctx, UpdateRequest{Repo: &repo, S3Region: &region})
+	if err != nil {
+		t.Fatalf("UpdateConfig: %v", err)
+	}
+	if view.S3Region != "auto" {
+		t.Fatalf("StatusView.S3Region = %q, want %q", view.S3Region, "auto")
+	}
+	// Clearing s3Region with empty string succeeds.
+	empty := ""
+	view2, err := mgr.UpdateConfig(ctx, UpdateRequest{S3Region: &empty})
+	if err != nil {
+		t.Fatalf("UpdateConfig clear s3Region: %v", err)
+	}
+	if view2.S3Region != "" {
+		t.Fatalf("StatusView.S3Region after clear = %q, want empty", view2.S3Region)
 	}
 }

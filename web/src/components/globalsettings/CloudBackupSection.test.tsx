@@ -10,7 +10,8 @@ afterEach(() => {
 
 const sampleStatus: CloudBackupStatus = {
   enabled: true,
-  repo: "s3:https://s3.us-west-004.backblazeb2.com/loppo-kojo-backup/restic",
+  repo: "s3:https://s3.example.com/loppo-kojo-backup/restic",
+  s3Region: "ap-northeast-1",
   dailyHourLocal: 4,
   includeProviderTranscripts: true,
   keepDaily: 14,
@@ -46,10 +47,16 @@ describe("CloudBackupSection", () => {
       expect((screen.getByLabelText(/restic リポジトリ|Restic repository/i) as HTMLInputElement).value).toBe(
         sampleStatus.repo,
       );
+      expect((screen.getByLabelText(/S3 リージョン|S3 Region/i) as HTMLInputElement).value).toBe(
+        "ap-northeast-1",
+      );
     });
     expect(screen.getByText("abcdef123456")).toBeTruthy();
     expect(screen.getByText("15.0 MB")).toBeTruthy();
 
+    fireEvent.change(screen.getByLabelText(/S3 リージョン|S3 Region/i), {
+      target: { value: "auto" },
+    });
     fireEvent.change(screen.getByLabelText(/毎日実行時刻|Daily schedule/i), {
       target: { value: "5" },
     });
@@ -57,6 +64,7 @@ describe("CloudBackupSection", () => {
 
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
     const sent = updateSpy.mock.calls[0][0];
+    expect(sent.s3Region).toBe("auto");
     expect(sent.dailyHourLocal).toBe(5);
     expect(sent.s3AccessKeyId).toBeUndefined();
     expect(sent.s3SecretAccessKey).toBeUndefined();

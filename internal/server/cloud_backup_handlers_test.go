@@ -21,22 +21,22 @@ type stubCloudRunner struct {
 	block chan struct{}
 }
 
-func (s *stubCloudRunner) EnsureRepo(ctx context.Context, resticBin, repo string, secrets cloudbackup.Secrets, cacheDir string) (bool, error) {
+func (s *stubCloudRunner) EnsureRepo(ctx context.Context, resticBin, repo, s3Region string, secrets cloudbackup.Secrets, cacheDir string) (bool, error) {
 	return false, nil
 }
 
-func (s *stubCloudRunner) Backup(ctx context.Context, resticBin, repo string, secrets cloudbackup.Secrets, cacheDir string, excludes, paths []string) (cloudbackup.BackupResult, error) {
+func (s *stubCloudRunner) Backup(ctx context.Context, resticBin, repo, s3Region string, secrets cloudbackup.Secrets, cacheDir string, excludes, paths []string) (cloudbackup.BackupResult, error) {
 	if s.block != nil {
 		<-s.block
 	}
 	return cloudbackup.BackupResult{SnapshotID: "snap-api-1", BytesAdded: 2048}, nil
 }
 
-func (s *stubCloudRunner) Forget(ctx context.Context, resticBin, repo string, secrets cloudbackup.Secrets, cacheDir string, cfg cloudbackup.Config, prune bool) error {
+func (s *stubCloudRunner) Forget(ctx context.Context, resticBin, repo, s3Region string, secrets cloudbackup.Secrets, cacheDir string, cfg cloudbackup.Config, prune bool) error {
 	return nil
 }
 
-func (s *stubCloudRunner) Restore(ctx context.Context, resticBin, repo string, secrets cloudbackup.Secrets, cacheDir, snapshotID, targetDir string, includes []string) error {
+func (s *stubCloudRunner) Restore(ctx context.Context, resticBin, repo, s3Region string, secrets cloudbackup.Secrets, cacheDir, snapshotID, targetDir string, includes []string) error {
 	return nil
 }
 

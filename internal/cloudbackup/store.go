@@ -52,6 +52,7 @@ func SaveConfig(ctx context.Context, st *store.Store, cfg Config) error {
 		return errors.New("cloudbackup: nil store")
 	}
 	cfg.Repo = strings.TrimSpace(cfg.Repo)
+	cfg.S3Region = strings.TrimSpace(cfg.S3Region)
 	if err := cfg.Validate(); err != nil {
 		return err
 	}

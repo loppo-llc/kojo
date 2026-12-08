@@ -177,10 +177,10 @@ type resticSummaryMsg struct {
 
 // ResticRunner executes restic commands. Swappable in tests.
 type ResticRunner interface {
-	EnsureRepo(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string) (initialized bool, err error)
-	Backup(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, excludes, paths []string) (BackupResult, error)
-	Forget(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, cfg Config, prune bool) error
-	Restore(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir, snapshotID, targetDir string, includes []string) error
+	EnsureRepo(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir string) (initialized bool, err error)
+	Backup(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir string, excludes, paths []string) (BackupResult, error)
+	Forget(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir string, cfg Config, prune bool) error
+	Restore(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir, snapshotID, targetDir string, includes []string) error
 }
 
 // ExecResticRunner runs the real restic CLI via os/exec.
@@ -190,8 +190,8 @@ type ExecResticRunner struct{}
 // Exit 0 means the repository already exists; exit 10 means it is
 // uninitialized and triggers `restic init`; any other error (including exit 1
 // or exit 12 wrong password) is returned without touching the repository.
-func (ExecResticRunner) EnsureRepo(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string) (bool, error) {
-	env := buildResticEnv(repo, secrets, cacheDir)
+func (ExecResticRunner) EnsureRepo(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir string) (bool, error) {
+	env := buildResticEnv(repo, s3Region, secrets, cacheDir)
 
 	probe := exec.CommandContext(ctx, resticBin, "cat", "config", "--no-lock")
 	probe.Env = env
@@ -216,7 +216,7 @@ func (ExecResticRunner) EnsureRepo(ctx context.Context, resticBin, repo string, 
 	return false, fmt.Errorf("restic repository check failed: %w: %s", err, tail)
 }
 
-func (ExecResticRunner) Backup(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, excludes, paths []string) (BackupResult, error) {
+func (ExecResticRunner) Backup(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir string, excludes, paths []string) (BackupResult, error) {
 	args := []string{
 		"backup",
 		"--json",
@@ -229,7 +229,7 @@ func (ExecResticRunner) Backup(ctx context.Context, resticBin, repo string, secr
 	args = append(args, paths...)
 
 	cmd := exec.CommandContext(ctx, resticBin, args...)
-	cmd.Env = buildResticEnv(repo, secrets, cacheDir)
+	cmd.Env = buildResticEnv(repo, s3Region, secrets, cacheDir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -259,7 +259,7 @@ func (ExecResticRunner) Backup(ctx context.Context, resticBin, repo string, secr
 	return summary, nil
 }
 
-func (ExecResticRunner) Forget(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir string, cfg Config, prune bool) error {
+func (ExecResticRunner) Forget(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir string, cfg Config, prune bool) error {
 	args := []string{
 		"forget",
 		"--tag", SnapshotTag,
@@ -278,7 +278,7 @@ func (ExecResticRunner) Forget(ctx context.Context, resticBin, repo string, secr
 		args = append(args, "--prune")
 	}
 	cmd := exec.CommandContext(ctx, resticBin, args...)
-	cmd.Env = buildResticEnv(repo, secrets, cacheDir)
+	cmd.Env = buildResticEnv(repo, s3Region, secrets, cacheDir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		tail := sanitizeSecrets(tailString(string(out), maxErrTailBytes), secrets)
@@ -287,7 +287,7 @@ func (ExecResticRunner) Forget(ctx context.Context, resticBin, repo string, secr
 	return nil
 }
 
-func (ExecResticRunner) Restore(ctx context.Context, resticBin, repo string, secrets Secrets, cacheDir, snapshotID, targetDir string, includes []string) error {
+func (ExecResticRunner) Restore(ctx context.Context, resticBin, repo, s3Region string, secrets Secrets, cacheDir, snapshotID, targetDir string, includes []string) error {
 	if snapshotID == "" {
 		snapshotID = "latest"
 	}
@@ -307,7 +307,7 @@ func (ExecResticRunner) Restore(ctx context.Context, resticBin, repo string, sec
 		}
 	}
 	cmd := exec.CommandContext(ctx, resticBin, args...)
-	cmd.Env = buildResticEnv(repo, secrets, cacheDir)
+	cmd.Env = buildResticEnv(repo, s3Region, secrets, cacheDir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		tail := sanitizeSecrets(tailString(string(out), maxErrTailBytes), secrets)
@@ -316,7 +316,7 @@ func (ExecResticRunner) Restore(ctx context.Context, resticBin, repo string, sec
 	return nil
 }
 
-func buildResticEnv(repo string, secrets Secrets, cacheDir string) []string {
+func buildResticEnv(repo, s3Region string, secrets Secrets, cacheDir string) []string {
 	drop := map[string]bool{
 		"RESTIC_REPOSITORY":     true,
 		"RESTIC_PASSWORD":       true,
@@ -324,9 +324,11 @@ func buildResticEnv(repo string, secrets Secrets, cacheDir string) []string {
 		"RESTIC_CACHE_DIR":      true,
 		"AWS_ACCESS_KEY_ID":     true,
 		"AWS_SECRET_ACCESS_KEY": true,
+		"AWS_DEFAULT_REGION":    true,
+		"AWS_REGION":            true,
 	}
 	base := os.Environ()
-	env := make([]string, 0, len(base)+5)
+	env := make([]string, 0, len(base)+6)
 	for _, kv := range base {
 		k, _, ok := strings.Cut(kv, "=")
 		if ok && drop[k] {
@@ -343,6 +345,9 @@ func buildResticEnv(repo string, secrets Secrets, cacheDir string) []string {
 	}
 	if secrets.S3SecretAccessKey != "" {
 		env = append(env, "AWS_SECRET_ACCESS_KEY="+secrets.S3SecretAccessKey)
+	}
+	if s3Region != "" {
+		env = append(env, "AWS_DEFAULT_REGION="+s3Region)
 	}
 	if cacheDir != "" {
 		env = append(env, "RESTIC_CACHE_DIR="+cacheDir)

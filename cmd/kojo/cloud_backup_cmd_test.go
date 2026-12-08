@@ -42,7 +42,7 @@ func TestRestoreCloudBackupRefusesLockedLiveConfigDir(t *testing.T) {
 	t.Setenv("RESTIC_REPOSITORY", "/tmp/nonexistent-repo")
 	t.Setenv("RESTIC_PASSWORD", "test-pass")
 
-	code := runRestoreCloudBackupCommand(slog.Default(), dir, "latest", "", nil)
+	code := runRestoreCloudBackupCommand(slog.Default(), dir, "latest", "", "", nil)
 	if code == 0 {
 		t.Fatalf("expected non-zero exit when configdir lock is held")
 	}
@@ -67,11 +67,13 @@ func TestResolveCloudBackupCredentialsFallbackToStore(t *testing.T) {
 		HomeDir:   dir,
 	})
 	repo := "s3:https://example.invalid/bucket/restic"
+	region := "ap-northeast-1"
 	ak := "ak-store"
 	sk := "sk-store"
 	pw := "pw-store"
 	if _, err := mgr.UpdateConfig(ctx, cloudbackup.UpdateRequest{
 		Repo:              &repo,
+		S3Region:          &region,
 		S3AccessKeyID:     &ak,
 		S3SecretAccessKey: &sk,
 		ResticPassword:    &pw,
@@ -82,25 +84,28 @@ func TestResolveCloudBackupCredentialsFallbackToStore(t *testing.T) {
 
 	// Clear env vars so store fallback is exercised.
 	t.Setenv("RESTIC_REPOSITORY", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_REGION", "")
 	t.Setenv("AWS_ACCESS_KEY_ID", "")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
 	t.Setenv("RESTIC_PASSWORD", "")
 
-	gotRepo, gotSecrets, err := resolveCloudBackupCredentials(ctx, dir)
+	gotRepo, gotRegion, gotSecrets, err := resolveCloudBackupCredentials(ctx, dir)
 	if err != nil {
 		t.Fatalf("resolveCloudBackupCredentials: %v", err)
 	}
-	if gotRepo != repo || gotSecrets.S3AccessKeyID != ak || gotSecrets.S3SecretAccessKey != sk || gotSecrets.ResticPassword != pw {
-		t.Fatalf("unexpected resolved credentials: repo=%q secrets=%+v", gotRepo, gotSecrets)
+	if gotRepo != repo || gotRegion != region || gotSecrets.S3AccessKeyID != ak || gotSecrets.S3SecretAccessKey != sk || gotSecrets.ResticPassword != pw {
+		t.Fatalf("unexpected resolved credentials: repo=%q region=%q secrets=%+v", gotRepo, gotRegion, gotSecrets)
 	}
 
 	// Env var overrides store value.
 	t.Setenv("RESTIC_PASSWORD", "pw-env-override")
-	_, gotSecrets2, err := resolveCloudBackupCredentials(ctx, dir)
+	t.Setenv("AWS_DEFAULT_REGION", "us-west-2")
+	_, gotRegion2, gotSecrets2, err := resolveCloudBackupCredentials(ctx, dir)
 	if err != nil {
 		t.Fatalf("resolveCloudBackupCredentials with env override: %v", err)
 	}
-	if gotSecrets2.ResticPassword != "pw-env-override" || gotSecrets2.S3AccessKeyID != ak {
-		t.Fatalf("env override did not take precedence cleanly")
+	if gotRegion2 != "us-west-2" || gotSecrets2.ResticPassword != "pw-env-override" || gotSecrets2.S3AccessKeyID != ak {
+		t.Fatalf("env override did not take precedence cleanly: region=%q secrets=%+v", gotRegion2, gotSecrets2)
 	}
 }

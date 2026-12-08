@@ -27,6 +27,7 @@ type RestoreOptions struct {
 	ConfigDir  string
 	HomeDir    string
 	Repo       string
+	S3Region   string
 	Secrets    Secrets
 	ResticPath string
 	Runner     ResticRunner
@@ -87,7 +88,7 @@ func Restore(ctx context.Context, opts RestoreOptions) (RestoreResult, error) {
 			// Always include the stage manifest so any included staged DBs can be verified and placed.
 			includes = append(includes, "**/cloudbackup-stage-*/manifest.json")
 		}
-		if err := runner.Restore(ctx, resticBin, opts.Repo, opts.Secrets, "", snapshotID, targetDir, includes); err != nil {
+		if err := runner.Restore(ctx, resticBin, opts.Repo, opts.S3Region, opts.Secrets, "", snapshotID, targetDir, includes); err != nil {
 			return RestoreResult{}, err
 		}
 		stageDir, manifest, err := findAndVerifyStage(targetDir, partial)
@@ -131,7 +132,7 @@ func Restore(ctx context.Context, opts RestoreOptions) (RestoreResult, error) {
 		return RestoreResult{}, fmt.Errorf("cloudbackup restore: chmod temp dir: %w", err)
 	}
 
-	if err := runner.Restore(ctx, resticBin, opts.Repo, opts.Secrets, "", snapshotID, tmpDir, nil); err != nil {
+	if err := runner.Restore(ctx, resticBin, opts.Repo, opts.S3Region, opts.Secrets, "", snapshotID, tmpDir, nil); err != nil {
 		return RestoreResult{}, err
 	}
 	stageDir, manifest, err := findAndVerifyStage(tmpDir, false)
