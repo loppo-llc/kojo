@@ -22,12 +22,6 @@ import (
 func pairedExternal(t *testing.T) (*Server, http.Handler, *agent.GroupDM, string, string) {
 	t.Helper()
 	srv, _, h := newExternalTestServer(t)
-	// No real agent turns: notifications to kojo members go nowhere.
-	srv.groupdms.SetOneShotForTesting(func(context.Context, string, string, agent.OneShotOpts) (<-chan agent.ChatEvent, error) {
-		ch := make(chan agent.ChatEvent)
-		close(ch)
-		return ch, nil
-	})
 	// Member-change notifications to the kojo agents run async as real
 	// Manager.Chat turns that write into the
 	// temp config dir. Drain them the way a restart does before the dir

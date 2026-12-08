@@ -427,18 +427,18 @@ func TestMainStopNoteSurvivesRestart(t *testing.T) {
 }
 
 func TestThreadStopCauses(t *testing.T) {
-	gdm, _ := setupGroupDMTest(t)
+	tm, _ := setupThreadTest(t)
 	var got error
-	gdm.threadCancelMu.Lock()
-	gdm.threadCancels["g1"] = func(c error) { got = c }
-	gdm.threadCancelMu.Unlock()
-	if !gdm.StopThreadTurn("g1") {
-		t.Fatal("StopThreadTurn found no turn")
+	tm.threadCancelMu.Lock()
+	tm.threadCancels["th_1"] = func(c error) { got = c }
+	tm.threadCancelMu.Unlock()
+	if !tm.StopTurn("th_1") {
+		t.Fatal("StopTurn found no turn")
 	}
 	if c, ok := stopCauseOf(cancelledWith(got)); !ok || !c.ByUser {
 		t.Fatalf("thread stop button = %+v, %v", c, ok)
 	}
-	gdm.cancelThreadTurn("g1")
+	tm.cancelThreadTurn("th_1")
 	if c, ok := stopCauseOf(cancelledWith(got)); !ok || c.ByUser || c.Reason != keyedThreadDeletedReason {
 		t.Fatalf("thread deletion = %+v, %v", c, ok)
 	}

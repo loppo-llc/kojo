@@ -207,25 +207,17 @@ func (m *Manager) fireWake(agentID, sessionKey, msg string) error {
 // post path (PostUserMessage) so the wake lands in the thread transcript
 // and triggers the agent turn exactly like a human message would.
 func (m *Manager) WakeThread(agentID, sessionKey, msg string) error {
-	groupID, ok := strings.CutPrefix(sessionKey, "groupdm:")
-	if !ok || m.groupdms == nil {
+	if !IsWebUIThreadSessionKey(sessionKey) || m.threads == nil {
 		return errWakeThreadGone
 	}
-	// CheckMembership fails (ErrGroupNotFound) when the thread is gone, and
-	// also guards against a reused group ID whose single agent member
-	// changed across the exec.
-	if err := m.groupdms.CheckMembership(groupID, agentID); err != nil {
+	th, ok := m.threads.GetBySessionKey(sessionKey)
+	if !ok || th.AgentID != agentID {
 		return errWakeThreadGone
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	// PostUserMessage appends synchronously and spawns runThreadTurn in its
-	// own goroutine, so the short ctx here bounds only the transcript write.
-	_, err := m.groupdms.PostUserMessage(ctx, groupID, msg, nil, false)
-	// The thread can be deleted in the window between CheckMembership and
-	// here — surface that as errWakeThreadGone so fireWake still falls back
-	// to the main conversation rather than dropping the wake.
-	if errors.Is(err, ErrGroupNotFound) || errors.Is(err, ErrGroupNotMember) {
+	_, err := m.threads.PostUserMessage(ctx, th.ID, msg, nil)
+	if errors.Is(err, ErrThreadNotFound) {
 		return errWakeThreadGone
 	}
 	return err

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { api, type SessionInfo } from "../lib/api";
 import { agentApi, isTurnErrorPreview, type AgentInfo } from "../lib/agentApi";
-import { groupdmApi, getLastRead, isThreadRoom, type GroupDMInfo, type UnreadInfo } from "../lib/groupdmApi";
+import { groupdmApi, getLastRead, type GroupDMInfo, type UnreadInfo } from "../lib/groupdmApi";
+import { threadApi, getThreadLastRead, type ThreadInfo, type ThreadUnreadInfo } from "../lib/threadApi";
 import { peersApi, type PeerInfo } from "../lib/peerApi";
 import { AgentAvatar } from "./agent/AgentAvatar";
 import { TransferSkipsNotice } from "./agent/TransferSkipsNotice";
@@ -100,6 +101,7 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
   // sync with the detail pane. Only meaningful in the sidebar (lg+), and the
   // highlight is applied through lg: classes so mobile markup is untouched.
   const activeAgentId = location.pathname.match(/^\/agents\/([^/]+)/)?.[1] ?? null;
+  const activeThreadId = location.pathname.match(/^\/threads\/([^/]+)/)?.[1] ?? null;
   const activeGroupId = location.pathname.match(/^\/groupdms\/([^/]+)/)?.[1] ?? null;
   const activeSessionId = location.pathname.match(/^\/session\/([^/]+)/)?.[1] ?? null;
   // Reserve a 2px left edge on every sidebar row (transparent when inactive)
@@ -109,7 +111,9 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [allAgents, setAgents] = useState<AgentInfo[]>([]);
   const [allGroupDMs, setGroupDMs] = useState<GroupDMInfo[]>([]);
+  const [allThreads, setThreads] = useState<ThreadInfo[]>([]);
   const [unreadByRoom, setUnreadByRoom] = useState<Map<string, UnreadInfo>>(new Map());
+  const [unreadByThread, setUnreadByThread] = useState<Map<string, ThreadUnreadInfo>>(new Map());
   const [cronPaused, setCronPaused] = useState(false);
   const [showCreateGroupDialog, setShowCreateGroupDialog] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
@@ -119,6 +123,7 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
   const [createGroupError, setCreateGroupError] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [collapsedAgents, toggleCollapseAgent] = useCollapsedSet("kojo:collapsed-agents");
+  const [collapsedAgentThreads, toggleCollapseAgentThreads] = useCollapsedSet("kojo:collapsed-agent-threads");
   const [collapsedGroupDMs, toggleCollapseGroupDM] = useCollapsedSet("kojo:collapsed-groupdms");
   const navigate = useNavigate();
   const { state: pushState, loading: pushLoading, subscribe: pushSubscribe } = usePushNotifications();
@@ -370,12 +375,60 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
     };
   }, []);
 
-  const openAgentDM = (agentId: string, e: React.MouseEvent) => {
+  useEffect(() => {
+    let cancelled = false;
+    let listInflight = false;
+    let unreadInflight = false;
+    const loadThreads = async () => {
+      if (listInflight) return;
+      listInflight = true;
+      let threads: ThreadInfo[];
+      try {
+        threads = await threadApi.list();
+        if (cancelled) return;
+        setThreads(threads);
+      } catch (err) {
+        if (!cancelled) console.error(err);
+        return;
+      } finally {
+        listInflight = false;
+      }
+      if (unreadInflight) return;
+      unreadInflight = true;
+      try {
+        const settled = await Promise.allSettled(
+          threads.map((th) =>
+            threadApi.unread(th.id, getThreadLastRead(th.id)).then((u) => [th.id, u] as const),
+          ),
+        );
+        if (cancelled) return;
+        setUnreadByThread((prev) => {
+          const next = new Map(prev);
+          const live = new Set(threads.map((th) => th.id));
+          for (const k of [...next.keys()]) if (!live.has(k)) next.delete(k);
+          for (const r of settled) {
+            if (r.status === "fulfilled") next.set(r.value[0], r.value[1]);
+          }
+          return next;
+        });
+      } finally {
+        unreadInflight = false;
+      }
+    };
+    void loadThreads();
+    const interval = setInterval(() => void loadThreads(), 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  const openNewThread = (agentId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    // Lazy creation: navigate to a draft thread. The room is only created
+    // Lazy creation: navigate to a draft thread. The thread is only created
     // (POST /api/v1/threads) when the first message is actually sent, so a
     // mis-click leaves no empty thread behind.
-    navigate(`/groupdms/new?agent=${encodeURIComponent(agentId)}`);
+    navigate(`/threads/new?agent=${encodeURIComponent(agentId)}`);
   };
 
   useEffect(() => {
@@ -409,17 +462,29 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
   const listedExternalAgents = externalAgents.filter((a) => isListed(a.id));
 
   const groups = groupSessions(sessions);
-  const sortedRooms = [...groupDMs].sort((a, b) => {
+  const groupRooms = [...groupDMs].sort((a, b) => {
     const diff = new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     if (diff !== 0 && !Number.isNaN(diff)) return diff;
     return a.id.localeCompare(b.id);
   });
-  // Threads (human↔agent side conversations) get their own section;
-  // everything else — multi-agent rooms, legacy rooms without a kind, and
-  // agent↔agent 1:1 DMs, which are kind "dm" with TWO members — stays under
-  // "Group DMs". Splitting on kind alone filed those DMs under Threads.
-  const dmRooms = sortedRooms.filter((g) => isThreadRoom(g));
-  const groupRooms = sortedRooms.filter((g) => !isThreadRoom(g));
+  // Group threads under their owning agent, sorted most-recently-active first.
+  const threadsByAgent = new Map<string, ThreadInfo[]>();
+  for (const th of allThreads) {
+    if (!isListed(th.agentId)) continue;
+    let list = threadsByAgent.get(th.agentId);
+    if (!list) {
+      list = [];
+      threadsByAgent.set(th.agentId, list);
+    }
+    list.push(th);
+  }
+  for (const list of threadsByAgent.values()) {
+    list.sort((a, b) => {
+      const diff = new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      if (diff !== 0 && !Number.isNaN(diff)) return diff;
+      return a.id.localeCompare(b.id);
+    });
+  }
 
   const unreadBadge = (roomId: string) => {
     const u = unreadByRoom.get(roomId);
@@ -467,13 +532,6 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-2">
               <span className="min-w-0 truncate text-[15px] font-semibold text-ink">{g.name}</span>
-              {g.busy && (
-                <span
-                  className="h-2 w-2 shrink-0 animate-lamp-pulse rounded-full bg-copper"
-                  title={t("dash.processing")}
-                  aria-label={t("dash.processing")}
-                />
-              )}
               {unreadBadge(g.id)}
               {open && <RelTime value={g.updatedAt} className="ml-auto" />}
             </div>
@@ -710,6 +768,13 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
             <div className="divide-y divide-hairline overflow-hidden rounded-[10px] border border-hairline bg-surface">
               {sortedAgents.map((agent) => {
                 const open = !collapsedAgents.has(agent.id);
+                const agentThreads = threadsByAgent.get(agent.id) ?? [];
+                const threadsCollapsed = collapsedAgentThreads.has(agent.id);
+                const anyThreadBusy = agentThreads.some((th) => th.busy);
+                const totalThreadUnread = agentThreads.reduce(
+                  (sum, th) => sum + (unreadByThread.get(th.id)?.count ?? 0),
+                  0,
+                );
                 const errored = agentErrored(agent);
                 const ts = agent.lastMessage ? agent.lastMessage.timestamp : agent.createdAt;
                 const preview = agent.holderPeer
@@ -722,18 +787,18 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
                       ? agent.persona.slice(0, 60) + (agent.persona.length > 60 ? "..." : "")
                       : t("dash.noMessagesYet");
                 return (
-                  <div
-                    key={agent.id}
-                    className={`flex items-stretch transition-colors hover:bg-hover${rowEdge(agent.id === activeAgentId)}${
-                      agent.awaitingAnswer
-                        ? " bg-lamp-warn/10"
-                        : agent.attention
-                          ? " bg-copper/10"
-                          : errored
-                            ? " bg-lamp-err/10"
-                            : ""
-                    }`}
-                  >
+                  <div key={agent.id}>
+                    <div
+                      className={`flex items-stretch transition-colors hover:bg-hover${rowEdge(agent.id === activeAgentId)}${
+                        agent.awaitingAnswer
+                          ? " bg-lamp-warn/10"
+                          : agent.attention
+                            ? " bg-copper/10"
+                            : errored
+                              ? " bg-lamp-err/10"
+                              : ""
+                      }`}
+                    >
                     <div className="flex min-w-0 flex-1 flex-col">
                       <button
                         onClick={() => navigate(`/agents/${agent.id}`)}
@@ -863,8 +928,49 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
                       </button>
                     )}
 
+                    {agentThreads.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => toggleCollapseAgentThreads(agent.id, e)}
+                        className="my-auto flex h-7 shrink-0 items-center gap-1 rounded-full px-1.5 font-mono text-[11px] text-ink-faint transition-colors hover:bg-hover hover:text-ink"
+                        title={
+                          threadsCollapsed
+                            ? t("dash.expandThreads", { name: agent.name, count: agentThreads.length })
+                            : t("dash.collapseThreads", { name: agent.name, count: agentThreads.length })
+                        }
+                        aria-label={
+                          threadsCollapsed
+                            ? t("dash.expandThreads", { name: agent.name, count: agentThreads.length })
+                            : t("dash.collapseThreads", { name: agent.name, count: agentThreads.length })
+                        }
+                        aria-expanded={!threadsCollapsed}
+                      >
+                        <svg
+                          className={`h-2.5 w-2.5 transition-transform ${threadsCollapsed ? "" : "rotate-90"}`}
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2.5}
+                        >
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                        </svg>
+                        <span>{agentThreads.length}</span>
+                        {threadsCollapsed && anyThreadBusy && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 animate-lamp-pulse rounded-full bg-copper"
+                            title={t("dash.processing")}
+                          />
+                        )}
+                        {threadsCollapsed && totalThreadUnread > 0 && (
+                          <span className="flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-lamp-run/80 px-1 text-[9px] font-bold text-app">
+                            {totalThreadUnread}
+                          </span>
+                        )}
+                      </button>
+                    )}
+
                     <button
-                      onClick={(e) => openAgentDM(agent.id, e)}
+                      onClick={(e) => openNewThread(agent.id, e)}
                       className="flex w-8 shrink-0 items-center justify-center text-ink-faint transition-colors hover:text-copper disabled:opacity-40"
                       title={t("dash.newThread")}
                       aria-label={t("dash.newThreadWith", { name: agent.name })}
@@ -902,26 +1008,61 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
                         <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
                       </svg>
                     </button>
+                    </div>
+                    {agentThreads.length > 0 && !threadsCollapsed && (
+                      <div className="border-t border-hairline/60 bg-app/30">
+                        <div className="ml-5 divide-y divide-hairline/40 border-l border-hairline/80">
+                          {agentThreads.map((th) => {
+                            const thActive = th.id === activeThreadId;
+                            const thUnread = unreadByThread.get(th.id);
+                            return (
+                              <button
+                                key={th.id}
+                                type="button"
+                                onClick={() => navigate(`/threads/${th.id}`)}
+                                className={`flex w-full min-w-0 items-center gap-2 py-1.5 pl-3 pr-3 text-left transition-colors hover:bg-hover${rowEdge(thActive)}`}
+                              >
+                                <span
+                                  className={`min-w-0 flex-1 truncate text-[13px] ${
+                                    thActive ? "font-medium text-ink" : "text-ink-dim"
+                                  }`}
+                                >
+                                  {th.name}
+                                </span>
+                                {th.busy && (
+                                  <span
+                                    className="h-1.5 w-1.5 shrink-0 animate-lamp-pulse rounded-full bg-copper"
+                                    title={t("dash.processing")}
+                                    aria-label={t("dash.processing")}
+                                  />
+                                )}
+                                {thUnread && thUnread.count > 0 && (
+                                  <span
+                                    className="flex h-[16px] min-w-[16px] shrink-0 items-center justify-center rounded-full bg-lamp-run/80 px-1 font-mono text-[10px] font-bold text-app"
+                                    title={t("dash.unread", {
+                                      count: `${thUnread.count}${thUnread.hasMore ? "+" : ""}`,
+                                    })}
+                                    aria-label={t("dash.unread", {
+                                      count: `${thUnread.count}${thUnread.hasMore ? "+" : ""}`,
+                                    })}
+                                  >
+                                    {thUnread.count}
+                                    {thUnread.hasMore ? "+" : ""}
+                                  </span>
+                                )}
+                                <RelTime value={th.updatedAt} className="shrink-0" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
         </section>
-
-        {/* Threads Section — first-class 1:1 rooms (kind === "dm") */}
-        {dmRooms.length > 0 && (
-          <section>
-            <div className="mb-2 flex items-center justify-between px-0.5">
-              <h2 className="font-mono text-[11px] uppercase tracking-wide text-ink-faint">
-                {t("dash.threads")} · {dmRooms.length}
-              </h2>
-            </div>
-            <div className="divide-y divide-hairline overflow-hidden rounded-[10px] border border-hairline bg-surface">
-              {dmRooms.map(roomRow)}
-            </div>
-          </section>
-        )}
 
         {/* Group DMs Section */}
         <section>

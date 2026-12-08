@@ -1652,135 +1652,6 @@ func TestGroupDMManager_Messages_AfterDeleteReturnsNotFound(t *testing.T) {
 	}
 }
 
-// TestGroupDMManager_Steer_NoActiveTurn verifies that steering a thread
-// room with no in-flight turn is rejected before touching the transcript.
-func TestGroupDMManager_Steer_NoActiveTurn(t *testing.T) {
-	gdm, _ := setupGroupDMTest(t)
-	g, _, err := gdm.FindOrCreateDM([]string{"ag_alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := gdm.Steer(context.Background(), g.ID, "steer text"); !errors.Is(err, ErrAgentNotBusy) {
-		t.Errorf("err = %v, want ErrAgentNotBusy", err)
-	}
-}
-
-func TestGroupDMManager_ContinueThreadUsesSystemTurnAndFreshSession(t *testing.T) {
-	gdm, _ := setupGroupDMTest(t)
-	g, _, err := gdm.FindOrCreateDM([]string{"ag_alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	trigger := newGroupMessage(UserSenderID, UserSenderName, "move now", nil)
-	future := newGroupMessage(UserSenderID, UserSenderName, "later turn", nil)
-	steer := newGroupMessage(UserSenderID, UserSenderName, "steer before arrival", nil)
-	for _, msg := range []*GroupMessage{trigger, future, steer} {
-		if err := appendGroupMessage(g.ID, msg, 0, false); err != nil {
-			t.Fatal(err)
-		}
-	}
-	gdm.latestMsgID[g.ID] = steer.ID
-	gdm.registerThreadQueued(g.ID, trigger.ID)
-	gdm.registerThreadQueued(g.ID, future.ID)
-	seen := make(chan OneShotOpts, 1)
-	gdm.SetOneShotForTesting(func(ctx context.Context, agentID, message string, opts OneShotOpts) (<-chan ChatEvent, error) {
-		if agentID != "ag_alice" || !strings.Contains(message, "[system message]") || !strings.Contains(message, "arrived") {
-			t.Errorf("turn = agent %q message %q", agentID, message)
-		}
-		seen <- opts
-		ch := make(chan ChatEvent, 1)
-		ch <- ChatEvent{Type: "done", Message: &Message{Role: "assistant", Content: "continued"}}
-		close(ch)
-		return ch, nil
-	})
-	reservation := &groupDMHandoffReservation{
-		manager: gdm, agentID: "ag_alice", groupID: g.ID, groupName: g.Name,
-		triggerMessageID: trigger.ID, reservation: gdm.threadTurns.Reserve(g.ID),
-	}
-	gdm.startThreadLive(g.ID, "", "")
-	if err := reservation.Activate(context.Background(), "arrived", ""); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case opts := <-seen:
-		if opts.SessionKey != "groupdm:"+g.ID || !opts.ForceFreshSession {
-			t.Fatalf("opts = %#v", opts)
-		}
-		if len(opts.History) != 2 || opts.History[0].MessageID != trigger.ID || opts.History[1].MessageID != steer.ID {
-			t.Fatalf("arrival history = %+v, want trigger and steer but not later queued turn", opts.History)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("continuation turn did not start")
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		msgs, _, _, err := gdm.Messages(g.ID, 50, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, msg := range msgs {
-			if msg.Content == "continued" {
-				return
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("thread messages = %#v", msgs)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func TestGroupDMManager_HandoffArrivalSealsSourceSteers(t *testing.T) {
-	gdm, _ := setupGroupDMTest(t)
-	g, _, err := gdm.FindOrCreateDM([]string{"ag_alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	trigger := newGroupMessage(UserSenderID, UserSenderName, "move now", nil)
-	if err := appendGroupMessage(g.ID, trigger, 0, false); err != nil {
-		t.Fatal(err)
-	}
-	gdm.latestMsgID[g.ID] = trigger.ID
-	gdm.startThreadLive(g.ID, "", "")
-
-	source := gdm.threadTurns.Reserve(g.ID)
-	arrival := gdm.threadTurns.Reserve(g.ID)
-	done := make(chan struct{})
-	gdm.SetOneShotForTesting(func(context.Context, string, string, OneShotOpts) (<-chan ChatEvent, error) {
-		ch := make(chan ChatEvent, 1)
-		ch <- ChatEvent{Type: "done", Message: &Message{Role: "assistant", Content: "continued"}}
-		close(ch)
-		close(done)
-		return ch, nil
-	})
-	reservation := &groupDMHandoffReservation{
-		manager: gdm, agentID: "ag_alice", groupID: g.ID, groupName: g.Name,
-		triggerMessageID: trigger.ID, reservation: arrival,
-	}
-	if err := reservation.Activate(context.Background(), "arrived", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := gdm.Steer(context.Background(), g.ID, "too late"); !errors.Is(err, ErrAgentNotBusy) {
-		t.Fatalf("err = %v, want ErrAgentNotBusy after arrival snapshot", err)
-	}
-	msgs, _, _, err := gdm.Messages(g.ID, 50, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, msg := range msgs {
-		if msg.Content == "too late" {
-			t.Fatal("sealed steer remained in transcript")
-		}
-	}
-	gdm.endThreadLive(g.ID)
-	source.Release()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("arrival did not run after source release")
-	}
-}
-
 func TestKeyedFIFOPairKeepsArrivalAheadOfNextTurn(t *testing.T) {
 	var q keyedFIFO
 	turn, arrival := q.ReservePair("thread")
@@ -1808,134 +1679,9 @@ func TestKeyedFIFOPairKeepsArrivalAheadOfNextTurn(t *testing.T) {
 	next.Release()
 }
 
-// TestGroupDMManager_Steer_InjectsWithoutNewTurn simulates a thread turn
-// already in flight (startThreadLive + a registered claude-style steer
-// handle in Manager.oneShotSteers) and asserts that Steer both (a) delivers
-// the text to the registered SteerFunc and (b) posts it into the room
-// transcript WITHOUT starting a second runThreadTurn — the oneShot stub's
-// call counter must stay at zero throughout.
-func TestGroupDMManager_Steer_InjectsWithoutNewTurn(t *testing.T) {
-	gdm, mgr := setupGroupDMTest(t)
-	g, _, err := gdm.FindOrCreateDM([]string{"ag_alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var oneShotCalls int
-	gdm.SetOneShotForTesting(func(ctx context.Context, agentID, userMessage string, opts OneShotOpts) (<-chan ChatEvent, error) {
-		oneShotCalls++
-		ch := make(chan ChatEvent)
-		close(ch)
-		return ch, nil
-	})
-
-	sessionKey := "groupdm:" + g.ID
-	var steeredText string
-	mgr.oneShotSteersMu.Lock()
-	if mgr.oneShotSteers == nil {
-		mgr.oneShotSteers = make(map[string]SteerFunc)
-	}
-	mgr.oneShotSteers[sessionKey] = func(text string) error {
-		steeredText = text
-		return nil
-	}
-	mgr.oneShotSteersMu.Unlock()
-
-	gdm.startThreadLive(g.ID, "", "")
-	defer gdm.endThreadLive(g.ID)
-
-	msg, err := gdm.Steer(context.Background(), g.ID, "steer this turn")
-	if err != nil {
-		t.Fatalf("Steer: %v", err)
-	}
-	if steeredText != "steer this turn" {
-		t.Errorf("steered text = %q, want %q", steeredText, "steer this turn")
-	}
-	if msg.Content != "steer this turn" {
-		t.Errorf("posted message content = %q, want %q", msg.Content, "steer this turn")
-	}
-	if oneShotCalls != 0 {
-		t.Errorf("oneShotCalls = %d, want 0 (steer must not trigger a new thread turn)", oneShotCalls)
-	}
-
-	// The steered text must land in the room transcript so every viewer
-	// sees it in order.
-	msgs, _, _, err := gdm.Messages(g.ID, 50, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, m := range msgs {
-		if m.Content == "steer this turn" {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("steered message not found in room transcript")
-	}
-}
-
-// TestGroupDMManager_Steer_UnsupportedBackend verifies the nil-placeholder
-// convention: when a turn is running but its backend never called
-// OnSteerReady (i.e. Manager.oneShotSteers[key] is present but nil),
-// Steer must surface ErrSteerUnsupported rather than ErrAgentNotBusy.
-func TestGroupDMManager_Steer_UnsupportedBackend(t *testing.T) {
-	gdm, mgr := setupGroupDMTest(t)
-	g, _, err := gdm.FindOrCreateDM([]string{"ag_alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	sessionKey := "groupdm:" + g.ID
-	mgr.oneShotSteersMu.Lock()
-	if mgr.oneShotSteers == nil {
-		mgr.oneShotSteers = make(map[string]SteerFunc)
-	}
-	mgr.oneShotSteers[sessionKey] = nil
-	mgr.oneShotSteersMu.Unlock()
-
-	gdm.startThreadLive(g.ID, "", "")
-	defer gdm.endThreadLive(g.ID)
-
-	if _, err := gdm.Steer(context.Background(), g.ID, "steer text"); !errors.Is(err, ErrSteerUnsupported) {
-		t.Errorf("err = %v, want ErrSteerUnsupported", err)
-	}
-	msgs, _, _, err := gdm.Messages(g.ID, 50, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(msgs) != 0 {
-		t.Fatalf("failed steer remained in transcript: %+v", msgs)
-	}
-}
-
-func TestGroupDMManager_Steer_UncertainRemoteDeliveryRetainsMessage(t *testing.T) {
-	gdm, _ := setupGroupDMTest(t)
-	g, _, err := gdm.FindOrCreateDM([]string{"ag_alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gdm.SetOneShotSteerRouter(func(context.Context, string, string, string) error {
-		return fmt.Errorf("%w: connection reset", ErrSteerDeliveryUncertain)
-	})
-	gdm.startThreadLive(g.ID, "", "")
-	defer gdm.endThreadLive(g.ID)
-
-	if _, err := gdm.Steer(context.Background(), g.ID, "possibly delivered"); !errors.Is(err, ErrSteerDeliveryUncertain) {
-		t.Fatalf("err = %v, want ErrSteerDeliveryUncertain", err)
-	}
-	msgs, _, _, err := gdm.Messages(g.ID, 50, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(msgs) != 1 || msgs[0].Content != "possibly delivered" {
-		t.Fatalf("uncertain steer message was not retained: %+v", msgs)
-	}
-}
-
 func TestManager_SteerOneShotFromOriginFencesHub(t *testing.T) {
 	_, mgr := setupGroupDMTest(t)
-	const sessionKey = "groupdm:g_fenced"
+	const sessionKey = "thread:th_fenced"
 	mgr.oneShotCancels = make(map[string]map[int64]context.CancelCauseFunc)
 	mgr.oneShotSessions = make(map[string]map[int64]string)
 	mgr.oneShotOrigins = make(map[string]map[int64]string)
@@ -1971,132 +1717,52 @@ func TestManager_SteerOneShotFromOriginFencesHub(t *testing.T) {
 	}
 }
 
-// TestGroupDMManager_StopThreadTurn_PreservesPartialOutput verifies that an
-// operator stop (StopThreadTurn) cancels the in-flight turn but posts the
-// partial output accumulated so far as an interrupted reply, instead of
-// discarding it like the archive-cancel path.
-func TestGroupDMManager_StopThreadTurn_PreservesPartialOutput(t *testing.T) {
+func TestFindOrCreateDM_RequiresTwoMembers(t *testing.T) {
 	gdm, _ := setupGroupDMTest(t)
-	g, _, err := gdm.FindOrCreateDM([]string{"ag_alice"})
+	if _, _, err := gdm.FindOrCreateDM([]string{"ag_alice"}); err == nil {
+		t.Fatal("expected single-member FindOrCreateDM to fail")
+	}
+	g, created, err := gdm.FindOrCreateDM([]string{"ag_alice", "ag_bob"})
+	if err != nil || !created || g.Kind != GroupDMKindDM {
+		t.Fatalf("FindOrCreateDM pair = (%+v, %v, %v)", g, created, err)
+	}
+	g2, created2, err := gdm.FindOrCreateDM([]string{"ag_bob", "ag_alice"})
+	if err != nil || created2 || g2.ID != g.ID {
+		t.Fatalf("FindOrCreateDM dedup = (%+v, %v, %v)", g2, created2, err)
+	}
+}
+
+func TestGroupAndTwoMemberDM_UseNotify(t *testing.T) {
+	gdm, _ := setupGroupDMTest(t)
+	grp, err := gdm.Create("Team", []string{"ag_alice", "ag_bob"}, 0, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	started := make(chan struct{})
-	gdm.SetOneShotForTesting(func(ctx context.Context, agentID, userMessage string, opts OneShotOpts) (<-chan ChatEvent, error) {
-		ch := make(chan ChatEvent)
-		go func() {
-			defer close(ch)
-			ch <- ChatEvent{Type: "text", Delta: "partial answer"}
-			close(started)
-			<-ctx.Done()
-		}()
-		return ch, nil
-	})
-
-	msg := newGroupMessage(UserSenderID, UserSenderName, "question", nil)
-	done := make(chan struct{})
-	go func() {
-		gdm.runThreadTurn("ag_alice", g.ID, "G", msg)
-		close(done)
-	}()
-
-	<-started
-	stopped := false
-	for i := 0; i < 500; i++ {
-		if gdm.StopThreadTurn(g.ID) {
-			stopped = true
-			break
+	if _, err := gdm.PostUserMessage(context.Background(), grp.ID, "hello team", nil, true); err != nil {
+		t.Fatal(err)
+	}
+	dm, _, err := gdm.FindOrCreateDM([]string{"ag_alice", "ag_bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gdm.PostUserMessage(context.Background(), dm.ID, "hey", nil, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{grp.ID, dm.ID} {
+		deadline := time.Now().Add(2 * time.Second)
+		found := false
+		for time.Now().Before(deadline) && !found {
+			gdm.notifyMu.Lock()
+			_, a := gdm.notify[id+":ag_alice"]
+			_, b := gdm.notify[id+":ag_bob"]
+			gdm.notifyMu.Unlock()
+			found = a || b
+			if !found {
+				time.Sleep(10 * time.Millisecond)
+			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !stopped {
-		t.Fatal("StopThreadTurn never found an in-flight turn")
-	}
-	<-done
-
-	msgs, _, _, err := gdm.Messages(g.ID, 50, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(msgs) == 0 {
-		t.Fatal("no messages in room")
-	}
-	last := msgs[len(msgs)-1]
-	if last.AgentID != "ag_alice" {
-		t.Fatalf("last message sender = %q, want ag_alice", last.AgentID)
-	}
-	if !last.Interrupted {
-		t.Error("last message Interrupted = false, want true")
-	}
-	if last.Content != "partial answer" {
-		t.Errorf("last message content = %q, want partial output preserved", last.Content)
-	}
-}
-
-// TestGroupDMManager_StopThreadTurn_Idle verifies that stopping a room with
-// no in-flight turn reports false (surfaced as 409 by the HTTP layer).
-func TestGroupDMManager_StopThreadTurn_Idle(t *testing.T) {
-	gdm, _ := setupGroupDMTest(t)
-	g, _, err := gdm.FindOrCreateDM([]string{"ag_alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if gdm.StopThreadTurn(g.ID) {
-		t.Error("StopThreadTurn on idle room = true, want false")
-	}
-}
-
-// Renaming a thread room must not notify its agent: the notification lands
-// in the agent's main chat as a stray system turn.
-func TestRenameRecipients_ThreadRoomNotifiesNobody(t *testing.T) {
-	gdm, _ := setupGroupDMTest(t)
-
-	thread, err := gdm.CreateThread("ag_alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	gdm.mu.Lock()
-	got := renameRecipientsLocked(gdm.groups[thread.ID], "")
-	gdm.mu.Unlock()
-	if len(got) != 0 {
-		t.Errorf("thread rename recipients = %+v, want none", got)
-	}
-
-	group, err := gdm.Create("Team", []string{"ag_alice", "ag_bob"}, 0, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	gdm.mu.Lock()
-	got = renameRecipientsLocked(gdm.groups[group.ID], "ag_alice")
-	gdm.mu.Unlock()
-	if len(got) != 1 || got[0].AgentID != "ag_bob" {
-		t.Errorf("group rename recipients = %+v, want [ag_bob]", got)
-	}
-}
-
-// TestThreadBusy_LiveOrQueued covers the room-list busy flag: a running turn
-// (threadLive) and a human turn still waiting on its FIFO ticket
-// (threadQueued) both count, so the dot does not blink off between turns.
-func TestThreadBusy_LiveOrQueued(t *testing.T) {
-	gdm := &GroupDMManager{threadLive: map[string]*threadLiveState{}}
-	if gdm.ThreadBusy("gd_x") {
-		t.Fatal("idle room reported busy")
-	}
-	gdm.startThreadLive("gd_x", "", "")
-	if !gdm.ThreadBusy("gd_x") {
-		t.Fatal("running turn not busy")
-	}
-	gdm.registerThreadQueued("gd_x", "m2")
-	gdm.endThreadLive("gd_x")
-	if !gdm.ThreadBusy("gd_x") {
-		t.Fatal("queued turn between FIFO turns not busy")
-	}
-	if gdm.ThreadBusy("gd_y") {
-		t.Fatal("unrelated room reported busy")
-	}
-	gdm.unregisterThreadQueued("gd_x", "m2")
-	if gdm.ThreadBusy("gd_x") {
-		t.Fatal("room still busy after queue drained")
+		if !found {
+			t.Errorf("room %s should use notify path", id)
+		}
 	}
 }

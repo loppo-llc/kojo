@@ -278,6 +278,15 @@ func TestAllowNonOwner_Whitelist(t *testing.T) {
 		{http.MethodGet, "/api/v1/groupdms", priv, false},
 		{http.MethodDelete, "/api/v1/groupdms", ag, false},
 		{http.MethodPatch, "/api/v1/groupdms", ag, false},
+		// threads are strictly Owner-only — agents must never list, create,
+		// inspect, or mutate human↔agent side-threads.
+		{http.MethodGet, "/api/v1/threads", ag, false},
+		{http.MethodGet, "/api/v1/threads", priv, false},
+		{http.MethodPost, "/api/v1/threads", ag, false},
+		{http.MethodPost, "/api/v1/threads", priv, false},
+		{http.MethodGet, "/api/v1/threads/th_1", ag, false},
+		{http.MethodPost, "/api/v1/threads/th_1/messages", ag, false},
+		{http.MethodDelete, "/api/v1/threads/th_1", priv, false},
 		// guest sees only directory/info
 		{http.MethodGet, "/api/v1/info", guest, true},
 		{http.MethodGet, "/api/v1/agents/directory", guest, true},

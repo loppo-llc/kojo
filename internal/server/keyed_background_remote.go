@@ -577,7 +577,7 @@ func (s *Server) handlePeerKeyedBackgroundNotify(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusForbidden, "forbidden", "holder identity mismatch")
 		return
 	}
-	validKey := req.AgentID != "" && (strings.HasPrefix(req.SessionKey, "groupdm:") && len(req.SessionKey) > len("groupdm:") ||
+	validKey := req.AgentID != "" && (agent.IsWebUIThreadSessionKey(req.SessionKey) ||
 		strings.HasPrefix(req.SessionKey, req.AgentID+":slack:"))
 	switch {
 	case !validKey || len(req.SessionKey) > 512 || !validKeyedBgToken(req.NotifyID):

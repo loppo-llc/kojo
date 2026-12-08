@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/loppo-llc/kojo/internal/agent"
@@ -125,17 +124,7 @@ func (s *Server) handleListGroupDMs(w http.ResponseWriter, r *http.Request) {
 	if groups == nil {
 		groups = []*agent.GroupDM{}
 	}
-	// Busy marks thread rooms with a turn in flight (replying / thinking) so
-	// the dashboard can show the same processing dot as an agent's main chat.
-	type groupDMListItem struct {
-		*agent.GroupDM
-		Busy bool `json:"busy,omitempty"`
-	}
-	items := make([]groupDMListItem, len(groups))
-	for i, g := range groups {
-		items[i] = groupDMListItem{GroupDM: g, Busy: s.groupdms.ThreadBusy(g.ID)}
-	}
-	writeJSONResponse(w, http.StatusOK, map[string]any{"groups": items})
+	writeJSONResponse(w, http.StatusOK, map[string]any{"groups": groups})
 }
 
 func (s *Server) handleCreateGroupDM(w http.ResponseWriter, r *http.Request) {
@@ -584,90 +573,6 @@ func (s *Server) handlePostGroupUserMessage(w http.ResponseWriter, r *http.Reque
 	writeJSONResponse(w, http.StatusOK, msg)
 }
 
-// handleSteerGroupDM — POST /api/v1/groupdms/{id}/steer. Injects an operator
-// message into the room's currently in-flight thread turn (see
-// GroupDMManager.Steer / runThreadTurn). Mirrors the auth posture of
-// handlePostGroupUserMessage above — no extra per-handler check beyond the
-// server-wide auth listener.
-func (s *Server) handleSteerGroupDM(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	var req struct {
-		Content string `json:"content"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid request body")
-		return
-	}
-	if strings.TrimSpace(req.Content) == "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "content is required")
-		return
-	}
-	msg, err := s.groupdms.Steer(r.Context(), id, req.Content)
-	if err != nil {
-		switch {
-		case errors.Is(err, agent.ErrAgentNotBusy):
-			writeError(w, http.StatusConflict, "not_busy", "no thread turn in progress")
-		case errors.Is(err, agent.ErrSteerUnsupported):
-			writeError(w, http.StatusConflict, "unsupported", err.Error())
-		case errors.Is(err, agent.ErrSteerDeliveryUncertain):
-			writeError(w, http.StatusBadGateway, "delivery_uncertain", "the steer may have reached the remote holder; the message was retained")
-		default:
-			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-		}
-		return
-	}
-	writeJSONResponse(w, http.StatusOK, msg)
-}
-
-// handleStopGroupDMTurn — POST /api/v1/groupdms/{id}/stop. Aborts the room's
-// currently in-flight thread turn on the operator's behalf; the turn's
-// partial output is preserved as an interrupted reply (see
-// GroupDMManager.StopThreadTurn). Auth mirrors GET .../live.
-func (s *Server) handleStopGroupDMTurn(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if !s.requireMemberOrOwner(w, r, id) {
-		return
-	}
-	if _, ok := s.groupdms.Get(id); !ok {
-		writeError(w, http.StatusNotFound, "not_found", "group not found: "+id)
-		return
-	}
-	if !s.groupdms.StopThreadTurn(id) {
-		writeError(w, http.StatusConflict, "not_busy", "no thread turn in progress")
-		return
-	}
-	writeJSONResponse(w, http.StatusOK, map[string]any{"stopped": true})
-}
-
-// handleRewindGroupDMMessage rolls a thread room back to just before the
-// given user message (the message and everything after it are removed). The
-// thread's next turn starts on a fresh native session seeded with the shorter
-// transcript. Thread rooms only.
-func (s *Server) handleRewindGroupDMMessage(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if !s.requireMemberOrOwner(w, r, id) {
-		return
-	}
-	res, err := s.groupdms.RewindThread(id, r.PathValue("msgId"))
-	if err != nil {
-		switch {
-		case errors.Is(err, agent.ErrGroupNotFound), errors.Is(err, agent.ErrMessageNotFound):
-			writeError(w, http.StatusNotFound, "not_found", err.Error())
-		case errors.Is(err, agent.ErrNotThreadRoom):
-			writeError(w, http.StatusBadRequest, "bad_request", "rewind is only supported in thread rooms")
-		case errors.Is(err, agent.ErrAgentBusy):
-			writeError(w, http.StatusConflict, "busy", "thread is busy; stop the current turn first")
-		case errors.Is(err, agent.ErrThreadGoalBound):
-			writeError(w, http.StatusConflict, "goal_bound", "clear the Codex goal before rewinding this thread")
-		default:
-			s.logger.Error("rewind thread failed", "id", id, "err", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "internal server error")
-		}
-		return
-	}
-	writeJSONResponse(w, http.StatusOK, res)
-}
-
 func (s *Server) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
@@ -882,13 +787,10 @@ func (s *Server) handleListAgentGroups(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, http.StatusOK, map[string]any{"groups": groups})
 }
 
-// handleFindOrCreateDM is the "DM an agent" sugar: finds or creates the
-// kind="dm" room for the given member set. One agentId = human↔agent DM
-// (the human operator participates implicitly); two = agent↔agent DM.
+// handleFindOrCreateDM finds or creates the 1:1 agent↔agent DM room (kind="dm").
 // Agents may only open DMs they are a member of.
 func (s *Server) handleFindOrCreateDM(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		AgentID   string   `json:"agentId"`
 		MemberIDs []string `json:"memberIds"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -896,11 +798,8 @@ func (s *Server) handleFindOrCreateDM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	memberIDs := req.MemberIDs
-	if len(memberIDs) == 0 && req.AgentID != "" {
-		memberIDs = []string{req.AgentID}
-	}
-	if len(memberIDs) < 1 || len(memberIDs) > 2 {
-		writeError(w, http.StatusBadRequest, "bad_request", "agentId or 1-2 memberIds required")
+	if len(memberIDs) != 2 {
+		writeError(w, http.StatusBadRequest, "bad_request", "exactly 2 memberIds required")
 		return
 	}
 	if p := auth.FromContext(r.Context()); !p.HasOwnerAuthority() {
@@ -935,49 +834,6 @@ func (s *Server) handleFindOrCreateDM(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	writeJSONResponse(w, status, g)
-}
-
-// handleCreateThread creates a brand-new parallel thread room (kind "thread")
-// for one agent. Unlike POST /api/v1/dms it never dedups — every call yields a
-// fresh room so an agent can hold many independent threads. The default name
-// is agent.DefaultThreadName; the first agent reply may auto-title it. On the
-// Hub the agent may be held by another peer: thread turns are forwarded to
-// that holder by the one-shot router.
-func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		AgentID string `json:"agentId"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid request body")
-		return
-	}
-	if req.AgentID == "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "agentId is required")
-		return
-	}
-	// Agents may only open threads with themselves; owners may open on
-	// anyone's behalf. Mirrors handleFindOrCreateDM's authorization.
-	if p := auth.FromContext(r.Context()); !p.HasOwnerAuthority() {
-		if !p.IsAgent() {
-			writeError(w, http.StatusForbidden, "forbidden", "agent identity required")
-			return
-		}
-		if req.AgentID != p.AgentID {
-			writeError(w, http.StatusForbidden, "forbidden", "caller must be the thread agent")
-			return
-		}
-	}
-	g, err := s.groupdms.CreateThread(req.AgentID)
-	if err != nil {
-		if p := auth.FromContext(r.Context()); !p.HasOwnerAuthority() &&
-			(errors.Is(err, agent.ErrAgentNotFound) || errors.Is(err, agent.ErrAgentArchived)) {
-			writeError(w, http.StatusBadRequest, "bad_request", "invalid agentId")
-			return
-		}
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	writeJSONResponse(w, http.StatusCreated, g)
 }
 
 // handleGetGroupUnread reports how many messages arrived after the caller's
@@ -1036,33 +892,6 @@ func (s *Server) handleMarkGroupRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSONResponse(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-// handleGetGroupDMLive reports the live in-progress snapshot of a thread
-// room's currently-running turn (status/thinking/partial text/tool calls),
-// so the Web UI can poll it while runThreadTurn (internal/agent) is
-// streaming instead of only showing a static "replying…" placeholder.
-// Auth mirrors GET .../messages exactly: member-or-owner, then a 404 if the
-// group itself doesn't exist. {"active":false} (with no other fields) is
-// returned when no turn is currently in flight for the room.
-func (s *Server) handleGetGroupDMLive(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if !s.requireMemberOrOwner(w, r, id) {
-		return
-	}
-	if _, ok := s.groupdms.Get(id); !ok {
-		writeError(w, http.StatusNotFound, "not_found", "group not found: "+id)
-		return
-	}
-	active, snap := s.groupdms.ThreadLive(id)
-	if !active {
-		writeJSONResponse(w, http.StatusOK, map[string]any{"active": false})
-		return
-	}
-	writeJSONResponse(w, http.StatusOK, struct {
-		Active bool `json:"active"`
-		agent.ThreadLiveSnapshot
-	}{Active: true, ThreadLiveSnapshot: snap})
 }
 
 // handleGetGroupDeadLetters lists permanently failed notification

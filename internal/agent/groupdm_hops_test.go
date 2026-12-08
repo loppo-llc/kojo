@@ -317,38 +317,25 @@ func TestGroupDMManager_MuteAtDeliveryDropsBatch(t *testing.T) {
 func TestGroupDMManager_FindOrCreateDM(t *testing.T) {
 	gdm, _ := setupGroupDMTest(t)
 
-	// Human↔agent DM: single member.
-	dm, created, err := gdm.FindOrCreateDM([]string{"ag_alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !created || dm.Kind != GroupDMKindDM || len(dm.Members) != 1 {
-		t.Fatalf("dm = kind %q members %d created %v", dm.Kind, len(dm.Members), created)
+	// Single-member DM is rejected (human↔agent side-threads use ThreadManager).
+	if _, _, err := gdm.FindOrCreateDM([]string{"ag_alice"}); err == nil {
+		t.Fatal("expected error for 1-member dm")
 	}
 
-	// Idempotent find.
-	again, created2, err := gdm.FindOrCreateDM([]string{"ag_alice"})
+	// Agent↔agent DM: member order does not matter.
+	pair, created, err := gdm.FindOrCreateDM([]string{"ag_bob", "ag_alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created2 || again.ID != dm.ID {
-		t.Errorf("find = %s created %v, want existing %s", again.ID, created2, dm.ID)
+	if !created || pair.Kind != GroupDMKindDM || len(pair.Members) != 2 {
+		t.Fatalf("pair dm = %s kind %q members %d created %v", pair.ID, pair.Kind, len(pair.Members), created)
 	}
-
-	// Agent↔agent DM is a distinct room; member order does not matter.
-	pair, created3, err := gdm.FindOrCreateDM([]string{"ag_bob", "ag_alice"})
+	pair2, created2, err := gdm.FindOrCreateDM([]string{"ag_alice", "ag_bob"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !created3 || pair.ID == dm.ID || len(pair.Members) != 2 {
-		t.Fatalf("pair dm = %s members %d created %v", pair.ID, len(pair.Members), created3)
-	}
-	pair2, created4, err := gdm.FindOrCreateDM([]string{"ag_alice", "ag_bob"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if created4 || pair2.ID != pair.ID {
-		t.Errorf("reordered find = %s created %v, want %s", pair2.ID, created4, pair.ID)
+	if created2 || pair2.ID != pair.ID {
+		t.Errorf("reordered find = %s created %v, want %s", pair2.ID, created2, pair.ID)
 	}
 
 	// 3 members refused.
@@ -417,15 +404,15 @@ func TestGroupDMManager_UnreadInfo(t *testing.T) {
 // for the same member set even when the in-process find is bypassed.
 func TestGroupDMManager_DuplicateDMInsertRejectedByIndex(t *testing.T) {
 	gdm, _ := setupGroupDMTest(t)
-	if _, err := gdm.create("", []string{"ag_alice"}, 0, GroupDMStyleEfficient, defaultGroupDMVenue, GroupDMKindDM, false); err != nil {
+	if _, err := gdm.create("", []string{"ag_alice", "ag_bob"}, 0, GroupDMStyleEfficient, defaultGroupDMVenue, GroupDMKindDM, false); err != nil {
 		t.Fatal(err)
 	}
-	_, err := gdm.create("", []string{"ag_alice"}, 0, GroupDMStyleEfficient, defaultGroupDMVenue, GroupDMKindDM, false)
+	_, err := gdm.create("", []string{"ag_bob", "ag_alice"}, 0, GroupDMStyleEfficient, defaultGroupDMVenue, GroupDMKindDM, false)
 	if err == nil || !strings.Contains(err.Error(), "dm_member_key") {
 		t.Fatalf("duplicate dm create err = %v, want dm_member_key constraint", err)
 	}
 	// FindOrCreateDM recovers from the same collision by adoption.
-	dm, created, err := gdm.FindOrCreateDM([]string{"ag_alice"})
+	dm, created, err := gdm.FindOrCreateDM([]string{"ag_alice", "ag_bob"})
 	if err != nil || created {
 		t.Fatalf("FindOrCreateDM after duplicate = (%v, created=%v)", err, created)
 	}

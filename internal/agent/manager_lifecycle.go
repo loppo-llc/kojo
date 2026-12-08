@@ -362,6 +362,9 @@ func (m *Manager) Archive(id, passcode string) error {
 	if m.groupdms != nil {
 		m.groupdms.RemoveAgent(id)
 	}
+	if m.threads != nil {
+		m.threads.RemoveAgent(id)
+	}
 	m.closeIndex(id)
 	// An archived agent is off the dashboard, so a page it raised before
 	// being archived has nowhere to show — and would reappear on
@@ -590,6 +593,9 @@ func (m *Manager) Delete(id string) error {
 	// Remove agent from group DMs
 	if m.groupdms != nil {
 		m.groupdms.RemoveAgent(id)
+	}
+	if m.threads != nil {
+		m.threads.RemoveAgent(id)
 	}
 
 	// Remove CLI session files (claude project JSONLs live OUTSIDE the
@@ -2042,6 +2048,9 @@ func (m *Manager) releaseAgentLocallyCore(agentID string, markReleased bool) {
 	m.closeIndex(agentID)
 	if m.groupdms != nil {
 		m.groupdms.detachAgentRuntime(agentID)
+	}
+	if m.threads != nil {
+		m.threads.detachAgentRuntime(agentID)
 	}
 	// remote_message_mirror を agent_id 単位に掃除。release / teardown /
 	// startup eviction いずれの経路でも、この peer はもう agent の holder

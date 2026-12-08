@@ -371,6 +371,8 @@ func main() {
 	}
 	groupDMMgr := agent.NewGroupDMManager(agentMgr, logger)
 	agentMgr.SetGroupDMManager(groupDMMgr)
+	threadMgr := agent.NewThreadManager(agentMgr, logger)
+	agentMgr.SetThreadManager(threadMgr)
 
 	// --no-auth is dev-only — refuse to bypass auth on the public Tailscale
 	// listener where another user could reach the API directly.
@@ -1039,6 +1041,7 @@ func main() {
 		NotifyManager:  notifyMgr,
 		AgentManager:   agentMgr,
 		GroupDMManager: groupDMMgr,
+		ThreadManager:  threadMgr,
 		BlobStore:      blobStore,
 		EventBus:       bus,
 		Store:          agentMgr.Store(),

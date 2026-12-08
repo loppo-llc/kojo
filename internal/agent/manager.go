@@ -121,8 +121,9 @@ type Manager struct {
 	// StartFileWatcher runs; guarded by mu.
 	fileWatcher *fileWatcher
 
-	// groupdms is set after construction to avoid circular dependency.
+	// groupdms and threads are set after construction to avoid circular dependency.
 	groupdms *GroupDMManager
+	threads  *ThreadManager
 
 	// busy tracks which agents have an active chat.
 	busy   map[string]busyEntry
@@ -768,6 +769,16 @@ func (m *Manager) Store() *store.Store {
 // Called after both managers are created to avoid circular dependency.
 func (m *Manager) SetGroupDMManager(gdm *GroupDMManager) {
 	m.groupdms = gdm
+}
+
+// SetThreadManager sets the side-thread manager reference.
+func (m *Manager) SetThreadManager(tm *ThreadManager) {
+	m.threads = tm
+}
+
+// Threads returns the configured ThreadManager (nil if unset).
+func (m *Manager) Threads() *ThreadManager {
+	return m.threads
 }
 
 // Create creates a new agent.

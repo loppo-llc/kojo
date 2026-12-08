@@ -96,6 +96,7 @@ type Server struct {
 	sessions            *session.Manager
 	agents              *agent.Manager
 	groupdms            *agent.GroupDMManager
+	threads             *agent.ThreadManager
 	external            *externalState
 	externalChat        *externalChatRouter
 	// extensions is the kojo extension-package registry (packages
@@ -392,6 +393,7 @@ type Config struct {
 	NotifyManager  *notify.Manager
 	AgentManager   *agent.Manager
 	GroupDMManager *agent.GroupDMManager
+	ThreadManager  *agent.ThreadManager
 	// BlobStore is optional; when nil, /api/v1/blob/... routes are not
 	// registered. Phase 3 wires it in cmd/kojo/main.go.
 	BlobStore *blob.Store
@@ -543,6 +545,7 @@ func New(cfg Config) *Server {
 		sessions:             sessMgr,
 		agents:               cfg.AgentManager,
 		groupdms:             cfg.GroupDMManager,
+		threads:              cfg.ThreadManager,
 		files:                filebrowser.New(logger),
 		git:                  gitpkg.New(),
 		notify:               cfg.NotifyManager,
@@ -598,9 +601,9 @@ func New(cfg Config) *Server {
 	// inbound-traffic terminus, not an agent host.
 	if s.agents != nil && !cfg.PeerOnly {
 		s.externalChat = newExternalChatRouter(s)
-		if s.groupdms != nil {
-			s.groupdms.SetOneShotRouter(s.externalChat.ChatOneShot)
-			s.groupdms.SetOneShotSteerRouter(s.externalChat.SteerOneShot)
+		if s.threads != nil {
+			s.threads.SetOneShotRouter(s.externalChat.ChatOneShot)
+			s.threads.SetOneShotSteerRouter(s.externalChat.SteerOneShot)
 		}
 	}
 
@@ -649,23 +652,23 @@ func New(cfg Config) *Server {
 		}
 	}
 
-	// Same push for a thread (single-agent group-DM room) turn: threads run
-	// through GroupDMManager's one-shot path, which never reaches
-	// OnChatDone. groupId lets the service worker open the thread itself.
-	if s.notify != nil && s.groupdms != nil && !cfg.PeerOnly {
-		s.groupdms.OnThreadReply = func(agentID, groupID string, msg *agent.GroupMessage) {
+	// Push notification for a completed side-thread turn: threads run through
+	// ThreadManager's one-shot path, which never reaches OnChatDone. threadId
+	// lets the service worker open the thread directly.
+	if s.notify != nil && s.threads != nil && !cfg.PeerOnly {
+		s.threads.OnThreadReply = func(agentID, threadID string, msg *agent.ThreadMessage) {
 			name := msg.AgentName
 			if name == "" {
 				name = agentID
 			}
 			var threadName string
-			if g, ok := s.groupdms.Get(groupID); ok {
-				threadName = g.Name
+			if th, ok := s.threads.Get(threadID); ok {
+				threadName = th.Name
 			}
 			s.notify.Send(fitPushPayload(map[string]any{
 				"type":       "agent_chat_done",
 				"agentId":    agentID,
-				"groupId":    groupID,
+				"threadId":   threadID,
 				"name":       truncateUTF8(name, 80),
 				"threadName": truncateUTF8(threadName, 40),
 				"preview":    truncateUTF8(msg.Content, 200),
@@ -1297,19 +1300,30 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("PATCH /api/v1/groupdms/{id}/members/{agentId}", s.handleSetGroupMemberSettings)
 		mux.HandleFunc("DELETE /api/v1/groupdms/{id}/members/{agentId}", s.handleLeaveGroup)
 		mux.HandleFunc("GET /api/v1/groupdms/{id}/messages", s.handleGetGroupMessages)
-		mux.HandleFunc("GET /api/v1/groupdms/{id}/live", s.handleGetGroupDMLive)
 		mux.HandleFunc("DELETE /api/v1/groupdms/{id}/messages", s.handleClearGroupMessages)
 		mux.HandleFunc("POST /api/v1/groupdms/{id}/messages", s.handlePostGroupMessage)
 		mux.HandleFunc("POST /api/v1/groupdms/{id}/user-messages", s.handlePostGroupUserMessage)
-		mux.HandleFunc("POST /api/v1/groupdms/{id}/messages/{msgId}/rewind", s.handleRewindGroupDMMessage)
-		mux.HandleFunc("POST /api/v1/groupdms/{id}/steer", s.handleSteerGroupDM)
-		mux.HandleFunc("POST /api/v1/groupdms/{id}/stop", s.handleStopGroupDMTurn)
 		mux.HandleFunc("GET /api/v1/groupdms/{id}/unread", s.handleGetGroupUnread)
 		mux.HandleFunc("POST /api/v1/groupdms/{id}/read", s.handleMarkGroupRead)
 		mux.HandleFunc("GET /api/v1/groupdms/{id}/dead-letters", s.handleGetGroupDeadLetters)
 		mux.HandleFunc("POST /api/v1/dms", s.handleFindOrCreateDM)
-		mux.HandleFunc("POST /api/v1/threads", s.handleCreateThread)
 		mux.HandleFunc("GET /api/v1/agents/{id}/groups", s.handleListAgentGroups)
+	}
+	if s.threads != nil {
+		mux.HandleFunc("GET /api/v1/threads", s.handleListThreads)
+		mux.HandleFunc("POST /api/v1/threads", s.handleCreateThread)
+		mux.HandleFunc("GET /api/v1/threads/{id}", s.handleGetThread)
+		mux.HandleFunc("PATCH /api/v1/threads/{id}", s.handleRenameThread)
+		mux.HandleFunc("DELETE /api/v1/threads/{id}", s.handleDeleteThread)
+		mux.HandleFunc("GET /api/v1/threads/{id}/messages", s.handleGetThreadMessages)
+		mux.HandleFunc("DELETE /api/v1/threads/{id}/messages", s.handleClearThreadMessages)
+		mux.HandleFunc("POST /api/v1/threads/{id}/messages", s.handlePostThreadMessage)
+		mux.HandleFunc("POST /api/v1/threads/{id}/messages/{msgId}/rewind", s.handleRewindThreadMessage)
+		mux.HandleFunc("GET /api/v1/threads/{id}/live", s.handleGetThreadLive)
+		mux.HandleFunc("POST /api/v1/threads/{id}/steer", s.handleSteerThread)
+		mux.HandleFunc("POST /api/v1/threads/{id}/stop", s.handleStopThreadTurn)
+		mux.HandleFunc("GET /api/v1/threads/{id}/unread", s.handleGetThreadUnread)
+		mux.HandleFunc("POST /api/v1/threads/{id}/read", s.handleMarkThreadRead)
 	}
 }
 

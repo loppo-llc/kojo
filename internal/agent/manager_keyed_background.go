@@ -80,21 +80,19 @@ func (m *Manager) RegisterKeyedBackgroundHandler(agentID string, h KeyedBackgrou
 	}
 }
 
-// isWebUIThreadKey reports whether sessionKey belongs to a WebUI thread room
-// (GroupDMManager's "groupdm:<id>" keys).
+// isWebUIThreadKey reports whether sessionKey belongs to a WebUI thread
+// (either a new "thread:<id>" or a migrated "groupdm:<id>").
 func isWebUIThreadKey(sessionKey string) bool {
-	return strings.HasPrefix(sessionKey, webUIThreadKeyPrefix)
+	return IsWebUIThreadSessionKey(sessionKey)
 }
 
-const webUIThreadKeyPrefix = "groupdm:"
-
 // keyedBackgroundHandler resolves the response surface owning sessionKey:
-// WebUI thread keys belong to the GroupDMManager, everything else to the
+// WebUI thread keys belong to the ThreadManager, everything else to the
 // per-agent registered handler (the Slack package's relay).
 func (m *Manager) keyedBackgroundHandler(agentID, sessionKey string) KeyedBackgroundHandler {
 	if isWebUIThreadKey(sessionKey) {
-		if m.groupdms != nil {
-			return m.groupdms
+		if m.threads != nil {
+			return m.threads
 		}
 		return nil
 	}
@@ -525,8 +523,12 @@ type RemoteKeyedTurnOpener func(ctx context.Context, responseGroupID, responseMe
 // response surface for sessionKey: a live WebUI thread room of the agent or
 // the agent's registered keyed handler (the Slack package's relay).
 func (m *Manager) HasKeyedBackgroundSurface(agentID, sessionKey string) bool {
-	if groupID, ok := strings.CutPrefix(sessionKey, webUIThreadKeyPrefix); ok {
-		return groupID != "" && m.groupdms != nil && m.groupdms.liveAgentThread(groupID, agentID)
+	if isWebUIThreadKey(sessionKey) {
+		if m.threads == nil {
+			return false
+		}
+		_, ok := m.threads.liveAgentThreadBySessionKey(sessionKey, agentID)
+		return ok
 	}
 	return m.hasKeyedBackgroundHandler(agentID, sessionKey)
 }
@@ -536,10 +538,10 @@ func (m *Manager) HasKeyedBackgroundSurface(agentID, sessionKey string) bool {
 // Hub-local lingering session uses). It blocks until the turn was posted.
 func (m *Manager) DeliverRemoteKeyedBackgroundTurn(agentID, sessionKey string, open RemoteKeyedTurnOpener) error {
 	if isWebUIThreadKey(sessionKey) {
-		if m.groupdms == nil {
+		if m.threads == nil {
 			return ErrNoKeyedBackgroundSurface
 		}
-		return m.groupdms.deliverRemoteKeyedBackgroundTurn(agentID, sessionKey, open)
+		return m.threads.deliverRemoteKeyedBackgroundTurn(agentID, sessionKey, open)
 	}
 	h := m.keyedBackgroundHandler(agentID, sessionKey)
 	if h == nil {

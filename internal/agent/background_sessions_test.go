@@ -349,25 +349,24 @@ func TestStopBackgroundSessionInTurnSendsStopTask(t *testing.T) {
 
 // --- WebUI thread delivery ---
 
-func setupBgThread(t *testing.T) (*GroupDMManager, *Manager, string) {
+func setupBgThread(t *testing.T) (*ThreadManager, *Manager, *Thread) {
 	t.Helper()
-	gdm, mgr := setupGroupDMTest(t)
-	mgr.SetGroupDMManager(gdm)
+	tm, mgr := setupThreadTest(t)
 	initOneShotMaps(mgr)
-	g, _, err := gdm.FindOrCreateDM([]string{"ag_alice"})
+	th, err := tm.Create("ag_alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return gdm, mgr, g.ID
+	return tm, mgr, th
 }
 
-func agentMessages(t *testing.T, gdm *GroupDMManager, groupID string) []*GroupMessage {
+func agentMessages(t *testing.T, tm *ThreadManager, threadID string) []*ThreadMessage {
 	t.Helper()
-	msgs, _, _, err := gdm.Messages(groupID, 50, "")
+	msgs, _, _, err := tm.Messages(threadID, 50, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []*GroupMessage
+	var out []*ThreadMessage
 	for _, msg := range msgs {
 		if msg.AgentID == "ag_alice" {
 			out = append(out, msg)
@@ -377,10 +376,10 @@ func agentMessages(t *testing.T, gdm *GroupDMManager, groupID string) []*GroupMe
 }
 
 // A background notification turn of a WebUI thread session is routed to the
-// GroupDMManager and posted into the same room.
+// ThreadManager and posted into the same thread.
 func TestWebUIThreadBackgroundTurnPostsIntoRoom(t *testing.T) {
-	gdm, mgr, groupID := setupBgThread(t)
-	key := "groupdm:" + groupID
+	tm, mgr, th := setupBgThread(t)
+	key := th.SessionKey
 	if !mgr.hasKeyedBackgroundHandler("ag_alice", key) {
 		t.Fatal("WebUI thread keys must have a keyed background handler")
 	}
@@ -389,7 +388,7 @@ func TestWebUIThreadBackgroundTurnPostsIntoRoom(t *testing.T) {
 	events <- ChatEvent{Type: "done", Message: &Message{Role: "assistant", Content: "bg finished"}}
 	close(events)
 	mgr.handleKeyedBackgroundTurn("ag_alice", key, events, nil, nil, nil, nil)
-	msg := waitForMessage(t, gdm, groupID, "bg finished")
+	msg := waitForThreadMessage(t, tm, th.ID, "bg finished")
 	if msg.AgentID != "ag_alice" {
 		t.Fatalf("author = %q", msg.AgentID)
 	}
@@ -400,23 +399,23 @@ func TestWebUIThreadBackgroundTurnPostsIntoRoom(t *testing.T) {
 	events <- ChatEvent{Type: "done", BackgroundTasksPending: 1, Message: &Message{Role: "assistant", Content: "one done"}}
 	close(events)
 	mgr.handleKeyedBackgroundTurn("ag_alice", key, events, nil, nil, nil, nil)
-	waitForMessage(t, gdm, groupID, "one done\n\n"+threadBackgroundPendingNote(1))
+	waitForThreadMessage(t, tm, th.ID, "one done\n\n"+threadBackgroundPendingNote(1))
 }
 
 func TestWebUIThreadBackgroundTurnIgnoresForeignRoom(t *testing.T) {
-	gdm, _, groupID := setupBgThread(t)
+	tm, _, th := setupBgThread(t)
 	aborted := make(chan struct{}, 1)
 	events := make(chan ChatEvent, 2)
 	events <- ChatEvent{Type: "done", Message: &Message{Role: "assistant", Content: "wrong agent"}}
 	close(events)
-	// ag_bob is not the thread's member: nothing is posted, the turn aborted.
-	gdm.HandleKeyedBackgroundTurn("ag_bob", "groupdm:"+groupID, events, func(error) { aborted <- struct{}{} })
+	// ag_bob is not the thread's owner: nothing is posted, the turn aborted.
+	tm.HandleKeyedBackgroundTurn("ag_bob", th.SessionKey, events, func(error) { aborted <- struct{}{} })
 	select {
 	case <-aborted:
 	case <-time.After(time.Second):
 		t.Fatal("foreign background turn not aborted")
 	}
-	if msgs := agentMessages(t, gdm, groupID); len(msgs) != 0 {
+	if msgs := agentMessages(t, tm, th.ID); len(msgs) != 0 {
 		t.Fatalf("posted %d messages", len(msgs))
 	}
 }
@@ -425,12 +424,12 @@ func TestWebUIThreadBackgroundTurnIgnoresForeignRoom(t *testing.T) {
 // note when the session keeps lingering; a message steered into a running
 // background turn posts nothing itself.
 func TestThreadTurnBackgroundPendingNoteAndSteer(t *testing.T) {
-	gdm, _, groupID := setupBgThread(t)
+	tm, _, th := setupBgThread(t)
 	var mu sync.Mutex
 	var opts []OneShotOpts
 	done := ChatEvent{Type: "done", BackgroundTasksPending: 2}
 	text := "started two jobs"
-	gdm.oneShot = func(ctx context.Context, agentID, userMessage string, o OneShotOpts) (<-chan ChatEvent, error) {
+	tm.oneShot = func(ctx context.Context, agentID, userMessage string, o OneShotOpts) (<-chan ChatEvent, error) {
 		mu.Lock()
 		opts = append(opts, o)
 		d, txt := done, text
@@ -443,19 +442,19 @@ func TestThreadTurnBackgroundPendingNoteAndSteer(t *testing.T) {
 		close(ch)
 		return ch, nil
 	}
-	if _, err := gdm.PostUserMessage(context.Background(), groupID, "run both", nil, true); err != nil {
+	if _, err := tm.PostUserMessage(context.Background(), th.ID, "run both", nil); err != nil {
 		t.Fatal(err)
 	}
-	waitForMessage(t, gdm, groupID, "started two jobs\n\n"+threadBackgroundPendingNote(2))
+	waitForThreadMessage(t, tm, th.ID, "started two jobs\n\n"+threadBackgroundPendingNote(2))
 	mu.Lock()
-	if len(opts) != 1 || !opts[0].LingerBackgroundTasks || opts[0].SessionKey != "groupdm:"+groupID {
+	if len(opts) != 1 || !opts[0].LingerBackgroundTasks || opts[0].SessionKey != th.SessionKey {
 		t.Fatalf("opts = %+v", opts)
 	}
 	done = ChatEvent{Type: "done", SteeredIntoBackground: true}
 	text = ""
 	mu.Unlock()
 
-	if _, err := gdm.PostUserMessage(context.Background(), groupID, "and also this", nil, true); err != nil {
+	if _, err := tm.PostUserMessage(context.Background(), th.ID, "and also this", nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "second turn", func() bool {
@@ -464,28 +463,28 @@ func TestThreadTurnBackgroundPendingNoteAndSteer(t *testing.T) {
 		return len(opts) == 2
 	})
 	time.Sleep(150 * time.Millisecond)
-	if msgs := agentMessages(t, gdm, groupID); len(msgs) != 1 {
+	if msgs := agentMessages(t, tm, th.ID); len(msgs) != 1 {
 		t.Fatalf("steered turn posted a reply: %d agent messages", len(msgs))
 	}
 }
 
 func TestWebUIThreadAbandonedNotice(t *testing.T) {
-	gdm, mgr, groupID := setupBgThread(t)
-	mgr.handleKeyedTasksAbandoned("ag_alice", "groupdm:"+groupID, 2, lingerCapReason(), nil)
-	waitForMessage(t, gdm, groupID, threadBackgroundAbandonedNote(2, lingerCapReason()))
-	if note := mgr.peekKeyedNote("ag_alice", "groupdm:"+groupID); !strings.Contains(note, "2件") {
+	tm, mgr, th := setupBgThread(t)
+	mgr.handleKeyedTasksAbandoned("ag_alice", th.SessionKey, 2, lingerCapReason(), nil)
+	waitForThreadMessage(t, tm, th.ID, threadBackgroundAbandonedNote(2, lingerCapReason()))
+	if note := mgr.peekKeyedNote("ag_alice", th.SessionKey); !strings.Contains(note, "2件") {
 		t.Fatalf("agent note = %q", note)
 	}
-	mgr.handleKeyedTasksAbandoned("ag_alice", "groupdm:"+groupID, 1, KeyedStopRequestedReason, nil)
-	waitForMessage(t, gdm, groupID, threadBackgroundAbandonedNote(1, KeyedStopRequestedReason))
+	mgr.handleKeyedTasksAbandoned("ag_alice", th.SessionKey, 1, KeyedStopRequestedReason, nil)
+	waitForThreadMessage(t, tm, th.ID, threadBackgroundAbandonedNote(1, KeyedStopRequestedReason))
 }
 
 // A lifecycle cancel (reset / delete / shutdown cancelling the tracked
 // one-shot) discards the background turn instead of posting its partial
 // output, and the one-shot stays tracked until the handler is done.
 func TestWebUIThreadBackgroundTurnLifecycleCancelPostsNothing(t *testing.T) {
-	gdm, mgr, groupID := setupBgThread(t)
-	key := "groupdm:" + groupID
+	tm, mgr, th := setupBgThread(t)
+	key := th.SessionKey
 	events := make(chan ChatEvent, 4)
 	aborted := make(chan struct{}, 1)
 	finished := make(chan struct{})
@@ -517,7 +516,7 @@ func TestWebUIThreadBackgroundTurnLifecycleCancelPostsNothing(t *testing.T) {
 	if oneShotCount(mgr, "ag_alice") > 0 {
 		t.Fatal("one-shot still tracked after the handler returned")
 	}
-	if msgs := agentMessages(t, gdm, groupID); len(msgs) != 0 {
+	if msgs := agentMessages(t, tm, th.ID); len(msgs) != 0 {
 		t.Fatalf("lifecycle-cancelled background turn posted %d messages: %q", len(msgs), msgs[0].Content)
 	}
 }
@@ -534,7 +533,7 @@ func oneShotCount(m *Manager, agentID string) int {
 func TestSteerOneShotFallsBackToKeyedBackgroundTurn(t *testing.T) {
 	m := newTestManager(t)
 	initOneShotMaps(m)
-	key := "groupdm:gd_steer"
+	key := "thread:th_steer"
 	var mu sync.Mutex
 	var got []string
 	unregister := m.registerKeyedBgSteer(key, "", func(text string) error {
@@ -569,7 +568,7 @@ func TestSteerOneShotFallsBackToKeyedBackgroundTurn(t *testing.T) {
 func TestThreadTurnLifecycleCancelDuringFinalize(t *testing.T) {
 	for _, stage := range []string{"scanned", "titled"} {
 		t.Run(stage, func(t *testing.T) {
-			gdm, _, groupID := setupBgThread(t)
+			tm, _, th := setupBgThread(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			hits := 0
@@ -580,7 +579,7 @@ func TestThreadTurnLifecycleCancelDuringFinalize(t *testing.T) {
 				}
 			}
 			t.Cleanup(func() { threadFinalizeHook = nil })
-			stageDir := threadAttachmentStageDir("ag_alice", groupID)
+			stageDir := threadAttachmentStageDir("ag_alice", th.ID)
 			if err := os.MkdirAll(stageDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -588,14 +587,14 @@ func TestThreadTurnLifecycleCancelDuringFinalize(t *testing.T) {
 			events <- ChatEvent{Type: "text", Delta: "late reply"}
 			events <- ChatEvent{Type: "done", Message: &Message{Role: "assistant", Content: "late reply"}}
 			close(events)
-			gdm.consumeThreadTurn(ctx, events, threadTurnOutput{
-				agentID: "ag_alice", groupID: groupID, replyMessageID: "m_finalize",
+			tm.consumeThreadTurn(ctx, events, threadTurnOutput{
+				agentID: "ag_alice", threadID: th.ID, sessionKey: th.SessionKey, replyMessageID: "m_finalize",
 				attachmentStageDir: stageDir, firstUserMessage: "hello there",
 			})
 			if hits != 1 {
 				t.Fatalf("finalize hook %q hit %d times", stage, hits)
 			}
-			if msgs := agentMessages(t, gdm, groupID); len(msgs) != 0 {
+			if msgs := agentMessages(t, tm, th.ID); len(msgs) != 0 {
 				t.Fatalf("cancel during %s posted %q", stage, msgs[0].Content)
 			}
 			if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
@@ -604,12 +603,12 @@ func TestThreadTurnLifecycleCancelDuringFinalize(t *testing.T) {
 		})
 	}
 	// Control: without a cancel the same turn posts.
-	gdm, _, groupID := setupBgThread(t)
+	tm, _, th := setupBgThread(t)
 	events := make(chan ChatEvent, 1)
 	events <- ChatEvent{Type: "done", Message: &Message{Role: "assistant", Content: "posted"}}
 	close(events)
-	gdm.consumeThreadTurn(context.Background(), events, threadTurnOutput{agentID: "ag_alice", groupID: groupID, replyMessageID: "m_ok"})
-	if msgs := agentMessages(t, gdm, groupID); len(msgs) != 1 || msgs[0].Content != "posted" {
+	tm.consumeThreadTurn(context.Background(), events, threadTurnOutput{agentID: "ag_alice", threadID: th.ID, sessionKey: th.SessionKey, replyMessageID: "m_ok"})
+	if msgs := agentMessages(t, tm, th.ID); len(msgs) != 1 || msgs[0].Content != "posted" {
 		t.Fatalf("control turn not posted: %v", msgs)
 	}
 }
@@ -617,19 +616,19 @@ func TestThreadTurnLifecycleCancelDuringFinalize(t *testing.T) {
 // A stopped WebUI thread turn ends only itself: its reply says the thread's
 // background tasks keep running (instead of dropping the note).
 func TestThreadStoppedTurnSaysBackgroundContinues(t *testing.T) {
-	gdm, _, groupID := setupBgThread(t)
-	gdm.threadCancelMu.Lock()
-	if gdm.threadStopped == nil {
-		gdm.threadStopped = make(map[string]bool)
+	tm, _, th := setupBgThread(t)
+	tm.threadCancelMu.Lock()
+	if tm.threadStopped == nil {
+		tm.threadStopped = make(map[string]bool)
 	}
-	gdm.threadStopped[groupID] = true
-	gdm.threadCancelMu.Unlock()
+	tm.threadStopped[th.ID] = true
+	tm.threadCancelMu.Unlock()
 	events := make(chan ChatEvent, 2)
 	events <- ChatEvent{Type: "text", Delta: "partial"}
 	events <- ChatEvent{Type: "done", ErrorMessage: ErrMsgCancelled, BackgroundTasksPending: 2}
 	close(events)
-	gdm.consumeThreadTurn(context.Background(), events, threadTurnOutput{agentID: "ag_alice", groupID: groupID, replyMessageID: "m_stopped"})
-	msgs := agentMessages(t, gdm, groupID)
+	tm.consumeThreadTurn(context.Background(), events, threadTurnOutput{agentID: "ag_alice", threadID: th.ID, sessionKey: th.SessionKey, replyMessageID: "m_stopped"})
+	msgs := agentMessages(t, tm, th.ID)
 	if len(msgs) != 1 || !strings.Contains(msgs[0].Content, threadStoppedBackgroundNote(2)) {
 		var got []string
 		for _, m := range msgs {

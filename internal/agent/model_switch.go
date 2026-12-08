@@ -634,7 +634,7 @@ func (m *Manager) noteModelSwitchTurnEnd(agentID, sessionKey string, oneShotID i
 	}
 	// A WebUI thread resumes through WakeThread, which keeps its native
 	// session; an adapter slot starts the arrival from a fresh one.
-	activate := p.stop == modelSwitchProceed && !strings.HasPrefix(sessionKey, webUIThreadKeyPrefix)
+	activate := p.stop == modelSwitchProceed && !isWebUIThreadKey(sessionKey)
 	capability, prompt := p.capability, modelSwitchPrompt(p)
 	continueThread := m.modelSwitchContinue
 	m.modelSwitchMu.Unlock()

@@ -226,28 +226,27 @@ func TestAbandonedNoteSkippedForGoneAgentOrThread(t *testing.T) {
 	}
 }
 
-// Deleting a thread room drops its pending note.
+// Deleting a thread drops its pending note.
 func TestThreadDeleteDropsKeyedNote(t *testing.T) {
-	gdm, mgr := setupGroupDMTest(t)
-	mgr.SetGroupDMManager(gdm)
+	tm, mgr := setupThreadTest(t)
 	initOneShotMaps(mgr)
-	g, err := gdm.CreateThread("ag_alice")
+	th, err := tm.Create("ag_alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := gdm.CreateThread("ag_alice")
+	other, err := tm.Create("ag_alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	mgr.setKeyedNote("ag_alice", "groupdm:"+g.ID, "note")
-	mgr.setKeyedNote("ag_alice", "groupdm:"+other.ID, "other")
-	if err := gdm.Delete(g.ID, false); err != nil {
+	mgr.setKeyedNote("ag_alice", th.SessionKey, "note")
+	mgr.setKeyedNote("ag_alice", other.SessionKey, "other")
+	if err := tm.Delete(th.ID); err != nil {
 		t.Fatal(err)
 	}
-	if note := mgr.peekKeyedNote("ag_alice", "groupdm:"+g.ID); note != "" {
+	if note := mgr.peekKeyedNote("ag_alice", th.SessionKey); note != "" {
 		t.Fatalf("deleted thread's note survived: %q", note)
 	}
-	if mgr.peekKeyedNote("ag_alice", "groupdm:"+other.ID) != "other" {
+	if mgr.peekKeyedNote("ag_alice", other.SessionKey) != "other" {
 		t.Fatal("another thread's note was dropped")
 	}
 }

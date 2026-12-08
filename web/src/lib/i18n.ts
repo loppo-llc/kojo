@@ -347,6 +347,14 @@ const messages = {
     ja: "{name} との新規スレッド",
     en: "New thread with {name}",
   },
+  "dash.collapseThreads": {
+    ja: "{name} のスレッドを折りたたむ ({count})",
+    en: "Collapse threads for {name} ({count})",
+  },
+  "dash.expandThreads": {
+    ja: "{name} のスレッドを展開 ({count})",
+    en: "Expand threads for {name} ({count})",
+  },
   "dash.plusGroup": { ja: "+ グループ", en: "+ Group" },
   "dash.newSession": { ja: "新規セッション", en: "New session" },
   "dash.remove": { ja: "削除", en: "Remove" },

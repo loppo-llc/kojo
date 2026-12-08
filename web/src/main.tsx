@@ -24,6 +24,7 @@ const AgentCredentials = lazyRoute(() => import("./components/agent/AgentCredent
 const AgentDataBrowser = lazyRoute(() => import("./components/agent/AgentDataBrowser"), "AgentDataBrowser");
 const AgentTodos = lazyRoute(() => import("./components/agent/AgentTodos"), "AgentTodos");
 const GroupDMChat = lazyRoute(() => import("./components/groupdm/GroupDMChat"), "GroupDMChat");
+const ThreadChat = lazyRoute(() => import("./components/thread/ThreadChat"), "ThreadChat");
 const GlobalSettings = lazyRoute(() => import("./components/GlobalSettings"), "GlobalSettings");
 
 // Pull the Owner token out of `?token=…` and stash it before any
@@ -56,7 +57,8 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/session/:id/git" element={<SessionPage />} />
           <Route path="/session/:id/attachments" element={<SessionPage />} />
           <Route path="/agents/:id" element={<AgentChat />} />
-          <Route path="/groupdms/new" element={<GroupDMChat />} />
+          <Route path="/threads/new" element={<ThreadChat />} />
+          <Route path="/threads/:id" element={<ThreadChat />} />
           <Route path="/groupdms/:id" element={<GroupDMChat />} />
           {/* Static "new / settings" panes: at lg+ they render in the right
               pane beside the persistent Dashboard sidebar; below lg they drill

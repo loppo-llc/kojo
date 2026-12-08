@@ -1200,7 +1200,8 @@ func (s *Server) handleExternalChatText(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		events = attachEntry.events
-		if gid := req.ResponseAttachmentGroupID; gid != "" && req.ResponseAttachmentMessageID != "" && req.SessionKey == "groupdm:"+gid {
+		if gid := req.ResponseAttachmentGroupID; gid != "" && req.ResponseAttachmentMessageID != "" &&
+			(req.SessionKey == agent.ThreadSessionKeyPrefix+gid || req.SessionKey == agent.LegacyThreadSessionKeyPrefix+gid) {
 			events = s.agents.CaptureKeyedBackgroundAttachments(r.Context(), agentID, gid, req.ResponseAttachmentMessageID, events)
 		}
 	} else {
