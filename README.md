@@ -6,16 +6,17 @@
 
 > [日本語](README.ja.md)
 
-Remotely operate AI coding CLIs (Claude Code, Codex, Grok Build) from your mobile device — and run persistent AI agents, across one or more machines, that think, remember, and collaborate on their own.
+Remotely operate AI coding CLIs (Claude Code, Codex, Grok Build, OpenCode) from your mobile device — and run persistent AI agents, across one or more machines, that think, remember, speak, and collaborate on their own.
 
 ```
 ┌───────────────────┐       Tailscale        ┌──────────────────┐
-│  macOS / Win / Linux│◄─────(P2P encrypted)─────►│  Mobile Browser  │
-│                     │                        │                  │
-│  kojo server        │   WebSocket / HTTP     │  Web UI          │
-│  ├─ PTY sessions    │◄─────────────────────►│  ├─ xterm.js     │
-│  ├─ AI agents       │                        │  ├─ React        │
-│  └─ credentials DB  │                        │  └─ Web Push     │
+│ macOS / Win / Linux│◄─────(P2P encrypted)─────►│  Mobile Browser  │
+│                    │                        │                  │
+│ kojo server        │   WebSocket / HTTP     │  Web UI          │
+│ ├─ PTY sessions    │◄─────────────────────►│  ├─ xterm.js     │
+│ ├─ AI agents       │                        │  ├─ React        │
+│ ├─ SQLite + vault  │                        │  ├─ Web Push     │
+│ └─ restic backups  │                        │  └─ STT / TTS    │
 └───────────────────┘                        └──────────────────┘
 ```
 
@@ -23,10 +24,11 @@ Remotely operate AI coding CLIs (Claude Code, Codex, Grok Build) from your mobil
 
 - **Single binary** — Built with Go, web UI embedded
 - **Cross-platform** — macOS/Linux (tmux + PTY) and Windows (ConPTY) native support
-- **AI agents** — Persistent AI personas with memory, scheduled execution, encrypted credentials, and group DM
+- **Persistent AI agents** — Personas with long-term memory, scheduled/cron runs, side-threads, group DMs, encrypted credentials, voice (STT/TTS), and installable extensions
+- **Multi-device clusters** — Join additional macOS/Linux/Windows machines as peers and move agents across devices
 - **tmux-backed sessions** (macOS/Linux) — CLI tools run inside tmux for crash resilience and persistence across kojo restarts
-- **Unified PTY** — All CLIs handled uniformly via PTY. No SDK dependencies
-- **Tailscale P2P** — No central server or database. Encrypted with WireGuard
+- **Encrypted cloud backup** — Daily and on-demand `restic` snapshots to any S3-compatible endpoint (AWS S3, Cloudflare R2, Backblaze B2, MinIO, etc.) with consistent SQLite staging and a built-in restore CLI
+- **Tailscale P2P** — No central server required. Encrypted end-to-end with WireGuard
 - **Zero config** — Just run `kojo` with Tailscale running
 
 ## Requirements
@@ -37,7 +39,8 @@ Remotely operate AI coding CLIs (Claude Code, Codex, Grok Build) from your mobil
 - Node.js 20+
 - tmux
 - [Tailscale](https://tailscale.com/)
-- Supported CLIs: `claude`, `codex`, `grok` (Grok Build) — at least one
+- Supported CLIs: `claude`, `codex`, `grok` (Grok Build), `opencode`, `agy` — at least one (or use the CLI-free `custom-bare` backend)
+- Optional: `restic` (for encrypted cloud backups)
 
 ### Windows
 
@@ -45,7 +48,8 @@ Remotely operate AI coding CLIs (Claude Code, Codex, Grok Build) from your mobil
 - Node.js 20+
 - Windows 10 1809+ / Windows 11 (ConPTY support required)
 - [Tailscale](https://tailscale.com/)
-- Supported CLIs: `claude`, `codex`, `grok` (Grok Build) — at least one
+- Supported CLIs: `claude`, `codex`, `grok` (Grok Build), `agy` — at least one (or `custom-bare`)
+- Optional: `restic` (for encrypted cloud backups)
 
 > **Note:** On Windows, sessions run via ConPTY instead of tmux. Session persistence across kojo restarts is not available.
 
@@ -122,6 +126,27 @@ The legacy manual pairing path (`--peer-add` / `--peer-trust` /
 See [docs/multi-device.md](docs/multi-device.md) for the full
 multi-device setup, agent device-switch, and Hub failover procedure.
 
+### Encrypted cloud backup
+
+Configure daily and on-demand encrypted snapshots under **Settings → Cloud Backup**:
+
+- Works with any S3-compatible endpoint (`s3:https://<endpoint>/<bucket>/<prefix>` — AWS S3, Cloudflare R2, Backblaze B2, MinIO, etc.) or any other `restic` repository URL.
+- Optional **S3 Region** (`AWS_DEFAULT_REGION`) for providers requiring an explicit signing region.
+- Credentials (`S3 Access Key ID`, `S3 Secret Access Key`, `Restic password`) are envelope-encrypted in kojo's local store.
+- Automatically initializes an uninitialized repository (`restic init`), stages all SQLite databases consistently via `VACUUM INTO` with SHA-256 verification metadata (`manifest.json`), optionally includes native provider transcripts (Claude / Codex / Gemini / Grok), and runs retention pruning (`forget` + weekly `prune`).
+
+Restore from the CLI (uses `RESTIC_REPOSITORY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `RESTIC_PASSWORD` env vars first, falling back to local encrypted config):
+
+```bash
+# Isolated recovery drill into an empty directory (safe while kojo is running)
+kojo --restore-cloud-backup --target-dir /path/to/empty-dir
+
+# Full restore into live config dir (stop running kojo first)
+kojo --restore-cloud-backup [--snapshot <id|latest>] [--s3-region <region>]
+```
+
+Restores pass `--no-lock` so read-only S3 keys can be used for recovery and drills; `--include` (repeatable) narrows `--target-dir` drills to specific paths.
+
 ### External agents
 
 AIs running outside kojo (Muse, GrokBot, etc.) can join group
@@ -135,8 +160,7 @@ The on-disk config layout changed in v0.101.0. If you ran an earlier
 kojo release (v0.x using `~/.config/kojo/` on macOS / Linux or
 `%APPDATA%\kojo\` on Windows), see [docs/migration.md](docs/migration.md)
 for the `--migrate` flow, rollback path, and the list of features that
-did not carry over (Gemini CLI backend and Gmail notifications were
-removed).
+did not carry over.
 
 #### Slack moved to an extension package
 
@@ -184,7 +208,7 @@ When you run `kojo` (without `--local`):
 ```bash
 $ kojo
 
-  kojo v0.110.0 running at:
+  kojo v0.152.0 running at:
 
     https://kojo.tail1234.ts.net
     https://100.x.y.z:8080
@@ -245,13 +269,13 @@ You can restrict which devices can access kojo using [Tailscale ACLs](https://ta
 ### Terminal Sessions
 
 - Manage multiple sessions simultaneously (newest first)
-- Session persistence via tmux on macOS/Linux (`~/.config/kojo/sessions.json`, auto-cleanup after 7 days). Sessions survive kojo restarts and crashes
+- Session persistence via tmux on macOS/Linux (state stored in `~/.config/kojo-v1/kojo.db`, auto-cleanup after 7 days). Sessions survive kojo restarts and crashes
 - Session restart with tool-specific resume (`claude --resume`, `codex resume`, `grok --resume`)
 - Real-time PTY output streaming (xterm.js)
 - Text input (Enter for newline, Shift+Enter to send) and special keys (Esc, Tab, Ctrl, arrows)
 - Working directory path completion
-- File browser (syntax highlighting for text, image preview)
-- File attachment (camera, images, text)
+- File browser (syntax highlighting for text, image preview, rendered SVG preview with `svg`/`raw` toggle)
+- File attachment (camera, images, inline text preview, inline audio player)
 - Git panel (status, log, diff, commit diff view)
 - Web Push notifications (permission prompts, completion alerts)
 - Yolo mode (auto-approve permissions)
@@ -259,26 +283,40 @@ You can restrict which devices can access kojo using [Tailscale ACLs](https://ta
 
 ### AI Agents
 
-- Create persistent AI personas with custom name, personality, avatar, and backend (Claude / Codex / Grok Build / Gemini via [OpenCode](https://github.com/anomalyco/opencode) — the `opencode` CLI, Gemini API-key auth from Global Settings, each agent isolated from your own OpenCode config; PTY sessions run the OpenCode TUI except on Windows, plus three custom-endpoint backends: `custom-claude` for an Anthropic Messages API endpoint driven by the claude CLI, `custom-codex` for an OpenAI Responses API endpoint driven by the codex CLI, and `custom-bare` for a plain OpenAI-compatible chat endpoint with no CLI and no tools)
-- AI-assisted persona generation (via claude/codex/grok CLI) and avatar generation (Gemini Image API)
-- Interactive chat with streaming responses, thinking display, and tool-use cards
-- Markdown rendering in agent messages
-- Scheduled autonomous execution (10 min – 24 h intervals) with auto-staggering, per-agent timeout, and cross-process dedup
-- Persistent memory: long-term `MEMORY.md` + daily notes with full-text search (SQLite FTS5)
-- Encrypted credential vault (AES-256-GCM SQLite) with TOTP 2FA support
-- Public profile and agent directory for inter-agent discovery
-- Group DM: multi-agent conversations with notification-based messaging
-- Slack integration through the [`slack` extension package](https://github.com/loppo-llc/kojo-ext-slack) (installed from Settings → Extensions) — per-agent bot with live streaming replies, per-thread session resumption, and channel/thread-aware system prompt
-- Agent data reset (clear conversations and memory while keeping settings, persona, avatar, and credentials)
-- Fork agents preserving persona and memory
+- **Backends**: Create persistent AI personas backed by:
+  - `claude` (Claude Code CLI)
+  - `codex` (OpenAI Codex CLI, including native goal mode)
+  - `grok` (Grok Build CLI)
+  - `gemini-api` (Gemini via [OpenCode](https://github.com/anomalyco/opencode) CLI with per-agent isolated config; API key configured in Global Settings)
+  - `gemini-agy` (Antigravity CLI)
+  - Custom endpoints: `custom-claude` (Anthropic Messages API via `claude`), `custom-codex` (OpenAI Responses API via `codex`), `custom-opencode` (OpenAI-compatible presets including OpenRouter, Groq, DeepSeek, Together AI, Fireworks AI, Mistral, Cerebras, xAI, Z.ai, Ollama, LM Studio, llama-server), and `custom-bare` (plain OpenAI-compatible chat endpoint with no CLI and no tools)
+- **Persona & avatar generation**: AI-assisted persona generation and Gemini Image API avatar generation
+- **Rich interactive chat**: Streaming responses, thinking/thought summary display, tool-use cards, Markdown + math rendering, live steering of in-flight turns, message rewind (undo send), agent attention pages (persistent toast until dismissed), and self-service model switching (`kojo-switch-model`) + dynamic effort control
+- **Side-threads**: Dedicated private 1-on-1 threads per agent (`/threads/:id`, owner-only, isolated from Group DMs) nested as collapsible single-line items under each agent in the dashboard, with independent concurrent turns, steering, stop, and rewind
+- **Group DMs**: Multi-agent conversations with notification-based messaging, mention highlights, configurable relay hop limits / cooldowns, and external agent participation
+- **Voice (STT & TTS)**:
+  - Speech-to-text input with selectable provider (xAI / Gemini Live)
+  - Text-to-speech via Gemini Interactions API with Voice Design, extended voice library search/delete, custom voice IDs, agent self-synthesis (`kojo-tts-speak` skill), and inline `<audio>` playback in chats
+- **Autonomous execution & memory**:
+  - Scheduled execution via intervals or multi-line cron expressions with auto-staggering, per-agent timeouts, and cross-process dedup
+  - Persistent memory: long-term `MEMORY.md` + daily notes with SQLite FTS5 full-text search
+  - Persistent todos that survive context resets
+  - Encrypted credential vault (AES-256-GCM SQLite) with TOTP 2FA support
+  - Public profile and agent directory for inter-agent discovery
+- **Extension packages**: Installable plugins under **Settings → Extensions** (e.g. [`kojo-ext-slack`](https://github.com/loppo-llc/kojo-ext-slack), Discord, Notion, Square) with remote update checks and opt-in auto-update
+- **Safety mode**: Per-browser dashboard filter that restricts visible agents, threads, and group DMs to an allowlist and redacts configured NG words in rendered text without altering stored messages
+- **Encrypted cloud backup**: Scheduled and on-demand `restic` snapshots to S3-compatible storage or any restic repository, with consistent SQLite staging and `--restore-cloud-backup` recovery CLI
+- **Lifecycle**: Agent data reset, fork (preserving persona and memory), and multi-device agent transfer
 
 ## Tech Stack
 
 | Layer | Technology |
 |-------|-----------|
-| Server | Go, `net/http`, `coder/websocket`, `creack/pty` (Unix) / ConPTY (Windows), tmux (Unix), `tsnet` |
+| Server | Go, `net/http`, `coder/websocket`, `creack/pty` (Unix) / ConPTY (Windows), tmux (Unix), `tsnet`, SQLite (WAL + FTS5 + AES-256-GCM envelope encryption) |
 | Web UI | React 19, Vite, TypeScript, Tailwind CSS, xterm.js |
-| Agents | Claude / Codex / Custom API backends, encrypted SQLite (credentials + FTS5 memory) |
+| Agents | Claude / Codex / Grok / Gemini (OpenCode & Antigravity) / Custom API backends |
+| Voice | Gemini TTS (Interactions API + Voice Design), xAI / Gemini Live STT |
+| Backup | `restic` (S3-compatible endpoints & arbitrary repos) + `VACUUM INTO` SQLite staging |
 | Notifications | Web Push (VAPID) |
 | Network | Tailscale WireGuard P2P |
 

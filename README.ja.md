@@ -6,16 +6,17 @@
 
 > [English](README.md)
 
-AI コーディング CLI（Claude Code, Codex, Grok Build）をモバイルからリモート操作し、複数台のマシンを跨いで記憶・思考・協調する永続 AI エージェントを運用するツール。
+AI コーディング CLI（Claude Code, Codex, Grok Build, OpenCode）をモバイルからリモート操作し、複数台のマシンを跨いで記憶・思考・発話・協調する永続 AI エージェントを運用するツール。
 
 ```
 ┌───────────────────┐       Tailscale        ┌──────────────────┐
-│  macOS / Win / Linux│◄─────(P2P encrypted)─────►│  Mobile Browser  │
-│                     │                        │                  │
-│  kojo server        │   WebSocket / HTTP     │  Web UI          │
-│  ├─ PTY sessions    │◄─────────────────────►│  ├─ xterm.js     │
-│  ├─ AI agents       │                        │  ├─ React        │
-│  └─ credentials DB  │                        │  └─ Web Push     │
+│ macOS / Win / Linux│◄─────(P2P encrypted)─────►│  Mobile Browser  │
+│                    │                        │                  │
+│ kojo server        │   WebSocket / HTTP     │  Web UI          │
+│ ├─ PTY sessions    │◄─────────────────────►│  ├─ xterm.js     │
+│ ├─ AI agents       │                        │  ├─ React        │
+│ ├─ SQLite + vault  │                        │  ├─ Web Push     │
+│ └─ restic backups  │                        │  └─ STT / TTS    │
 └───────────────────┘                        └──────────────────┘
 ```
 
@@ -23,10 +24,11 @@ AI コーディング CLI（Claude Code, Codex, Grok Build）をモバイルか�
 
 - **シングルバイナリ** — Go 製、Web UI を埋め込み
 - **クロスプラットフォーム** — macOS/Linux（tmux + PTY）と Windows（ConPTY）のネイティブ対応
-- **AI エージェント** — 記憶・スケジュール実行・暗号化クレデンシャル・グループ DM を持つ永続 AI ペルソナ
+- **永続 AI エージェント** — 長期記憶・スケジュール／cron 実行・サイドスレッド・グループ DM・暗号化クレデンシャル・音声（STT/TTS）・拡張パッケージを持つ AI ペルソナ
+- **マルチデバイスクラスタ** — 複数台の macOS/Linux/Windows マシンを peer として参加させ、エージェントをデバイス間で移動可能
 - **tmux バックドセッション**（macOS/Linux）— CLI ツールを tmux 内で実行。kojo の再起動・クラッシュ後もセッション継続
-- **統一 PTY** — すべての CLI を PTY 経由で統一的に制御。SDK 依存なし
-- **Tailscale P2P** — 中央サーバーやデータベース不要。WireGuard で暗号化
+- **暗号化クラウドバックアップ** — 任意の S3 互換エンドポイント（AWS S3 / Cloudflare R2 / Backblaze B2 / MinIO 等）向けの日次・手動 `restic` バックアップと一貫 SQLite ステージング、復元 CLI を内蔵
+- **Tailscale P2P** — 中央サーバー不要。WireGuard でエンドツーエンド暗号化
 - **ゼロコンフィグ** — Tailscale を起動した状態で `kojo` を実行するだけ
 
 ## 必要なもの
@@ -37,7 +39,8 @@ AI コーディング CLI（Claude Code, Codex, Grok Build）をモバイルか�
 - Node.js 20+
 - tmux
 - [Tailscale](https://tailscale.com/)
-- 対応 CLI: `claude`, `codex`, `grok`（Grok Build）— いずれか 1 つ以上
+- 対応 CLI: `claude`, `codex`, `grok`（Grok Build）, `opencode`, `agy` — いずれか 1 つ以上（CLI 不要の `custom-bare` バックエンドも利用可能）
+- 任意: `restic`（暗号化クラウドバックアップ利用時）
 
 ### Windows
 
@@ -45,7 +48,8 @@ AI コーディング CLI（Claude Code, Codex, Grok Build）をモバイルか�
 - Node.js 20+
 - Windows 10 1809+ / Windows 11（ConPTY 対応が必要）
 - [Tailscale](https://tailscale.com/)
-- 対応 CLI: `claude`, `codex`, `grok`（Grok Build）— いずれか 1 つ以上
+- 対応 CLI: `claude`, `codex`, `grok`（Grok Build）, `agy` — いずれか 1 つ以上（または `custom-bare`）
+- 任意: `restic`（暗号化クラウドバックアップ利用時）
 
 > **注意:** Windows ではセッションは tmux ではなく ConPTY で動作します。kojo 再起動時のセッション永続化は利用できません。
 
@@ -122,6 +126,27 @@ kojo --peer --tailnet-only
 マルチデバイス構成の全手順、agent の device-switch、Hub 引っ越しは
 [docs/multi-device.ja.md](docs/multi-device.ja.md) を参照してください。
 
+### 暗号化クラウドバックアップ
+
+**設定 → クラウドバックアップ** から日次および手動の暗号化スナップショットを設定できます。
+
+- 任意の S3 互換エンドポイント（`s3:https://<endpoint>/<bucket>/<prefix>` — AWS S3 / Cloudflare R2 / Backblaze B2 / MinIO 等）やその他の `restic` リポジトリ URL に対応。
+- 署名にリージョン明示が必要なプロバイダ向けに **S3 リージョン (任意)**（`AWS_DEFAULT_REGION`）を指定可能。
+- 認証情報（`S3 Access Key ID` / `S3 Secret Access Key` / `Restic パスワード`）はローカルストアにエンベロープ暗号化して保存。
+- 未初期化リポジトリの自動初期化（`restic init`）、全 SQLite DB の `VACUUM INTO` 一貫ステージングと SHA-256 検証用 `manifest.json` 出力、各社トランスクリプト（Claude / Codex / Gemini / Grok）の同梱オプション、世代管理（`forget` + 週次 `prune`）を自動実行。
+
+CLI からの復元（環境変数 `RESTIC_REPOSITORY` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_DEFAULT_REGION` / `RESTIC_PASSWORD` を優先し、未設定時はローカルの暗号化設定にフォールバック）:
+
+```bash
+# 空ディレクトリへの隔離復元テスト（kojo 稼働中でも安全に実行可能）
+kojo --restore-cloud-backup --target-dir /path/to/empty-dir
+
+# 本番 configdir へのフル復元（実行前に稼働中の kojo を停止）
+kojo --restore-cloud-backup [--snapshot <id|latest>] [--s3-region <region>]
+```
+
+復元時は `--no-lock` を付与するため読み取り専用 S3 鍵でも復元・訓練できます。`--target-dir` 実行時は `--include`（複数指定可）で部分復元検証にも対応します。
+
 ### 外部エージェント
 
 kojo の外で動く AI (Muse、GrokBot など) を、tailnet 上の
@@ -134,8 +159,7 @@ kojo の外で動く AI (Muse、GrokBot など) を、tailnet 上の
 v0.101.0 で on-disk の設定ディレクトリ構成が変わりました。旧リリース
 (`~/.config/kojo/` または `%APPDATA%\kojo\` を使う v0.x 系) から
 上げる場合は [docs/migration.ja.md](docs/migration.ja.md) を参照して
-ください。`--migrate` の手順、ロールバック、引き継がない機能
-(Gemini CLI backend と Gmail 通知は削除) を解説しています。
+ください。`--migrate` の手順、ロールバック、引き継がない機能を解説しています。
 
 #### Slack は拡張パッケージに移りました
 
@@ -184,7 +208,7 @@ kojo は [tsnet](https://tailscale.com/kb/1244/tsnet) を使って、`kojo` と�
 ```bash
 $ kojo
 
-  kojo v0.110.0 running at:
+  kojo v0.152.0 running at:
 
     https://kojo.tail1234.ts.net
     https://100.x.y.z:8080
@@ -245,13 +269,13 @@ $ kojo
 ### ターミナルセッション
 
 - 複数セッションの同時管理（新しい順に表示）
-- macOS/Linux では tmux によるセッション永続化（`~/.config/kojo/sessions.json`、7日後に自動クリーンアップ）。kojo の再起動・クラッシュ後もセッション継続
+- macOS/Linux では tmux によるセッション永続化（状態は `~/.config/kojo-v1/kojo.db` に保存、7日後に自動クリーンアップ）。kojo の再起動・クラッシュ後もセッション継続
 - セッション再起動（ツール固有の resume: `claude --resume`, `codex resume`, `grok --resume`）
 - リアルタイム PTY 出力ストリーミング（xterm.js）
 - テキスト入力（Enter で改行、Shift+Enter で送信）と特殊キー（Esc, Tab, Ctrl, 矢印）
 - 作業ディレクトリのパス補完
-- ファイルブラウザ（テキストのシンタックスハイライト、画像プレビュー）
-- ファイル添付（カメラ、画像、テキスト）
+- ファイルブラウザ（テキストのシンタックスハイライト、画像プレビュー、SVG 画像レンダリングと `svg`/`raw` 切り替え）
+- ファイル添付（カメラ、画像、テキスト添付のインラインプレビュー、音声添付のインライン再生）
 - Git パネル（status, log, diff, コミット diff 表示）
 - Web Push 通知（権限プロンプト、完了アラート）
 - Yolo モード（権限の自動承認）
@@ -259,26 +283,40 @@ $ kojo
 
 ### AI エージェント
 
-- カスタム名・性格・アバター・バックエンド（Claude / Codex / Grok Build / Gemini〔[OpenCode](https://github.com/anomalyco/opencode) の `opencode` CLI 経由・Global Settings の Gemini API キーで認証・エージェントごとに自分の OpenCode 設定から隔離・PTY セッションは OpenCode TUI〔Windows 非対応〕〕、加えてカスタムエンドポイント3種: claude CLI 経由で Anthropic Messages API を叩く `custom-claude`、codex CLI 経由で OpenAI Responses API を叩く `custom-codex`、CLI もツールも使わず OpenAI 互換 chat エンドポイントを直接叩く `custom-bare`）を持つ永続 AI ペルソナの作成
-- AI によるペルソナ自動生成（claude/codex/grok CLI 経由）とアバター生成（Gemini Image API）
-- ストリーミング応答・思考表示・ツール使用カード付きのインタラクティブチャット
-- エージェントメッセージの Markdown レンダリング
-- スケジュール自律実行（10分〜24時間間隔）、自動スタガリング、エージェントごとのタイムアウト、プロセス間重複排除
-- 永続記憶: 長期 `MEMORY.md` + 日次ノート、全文検索（SQLite FTS5）
-- 暗号化クレデンシャル保管庫（AES-256-GCM SQLite）、TOTP 2FA 対応
-- パブリックプロフィールとエージェントディレクトリによる相互発見
-- グループ DM: 通知ベースのマルチエージェント会話
-- [`slack` 拡張パッケージ](https://github.com/loppo-llc/kojo-ext-slack)による Slack 連携（設定 → 拡張機能から導入）— エージェントごとの Bot、ライブストリーミング応答、スレッド単位のセッション再開、チャンネル / スレッドを認識するシステムプロンプト
-- エージェントデータリセット（設定・ペルソナ・アバター・クレデンシャルを保持したまま会話・記憶をクリア）
-- エージェント Fork（ペルソナと記憶を引き継いで派生）
+- **バックエンド**: 以下のバックエンドから選んで永続 AI ペルソナを作成可能:
+  - `claude`（Claude Code CLI）
+  - `codex`（OpenAI Codex CLI、ネイティブ Goal モード対応）
+  - `grok`（Grok Build CLI）
+  - `gemini-api`（[OpenCode](https://github.com/anomalyco/opencode) CLI 経由の Gemini API。Global Settings で API キー設定、エージェントごとに設定を隔離）
+  - `gemini-agy`（Antigravity CLI）
+  - カスタムエンドポイント: `custom-claude`（claude CLI 経由で Anthropic Messages API）、`custom-codex`（codex CLI 経由で OpenAI Responses API）、`custom-opencode`（OpenRouter / Groq / DeepSeek / Together AI / Fireworks AI / Mistral / Cerebras / xAI / Z.ai / Ollama / LM Studio / llama-server プリセット）、`custom-bare`（CLI・ツールなしで OpenAI 互換 chat エンドポイントを直接呼び出し）
+- **ペルソナ・アバター生成**: AI によるペルソナ自動生成と Gemini Image API によるアバター生成
+- **インタラクティブチャット**: ストリーミング応答、思考サマリ表示、ツール使用カード、Markdown・数式レンダリング、実行中ターンへのステアリング（割り込み指示）、巻き戻し（rewind / 送信取り消し）、エージェントからの呼び出し通知（閉じるまで残る toast）、エージェント自身のモデル切替（`kojo-switch-model`）と effort 調整
+- **サイドスレッド**: エージェント 1 対 1 の専用スレッド（`/threads/:id`、オーナー専用、グループ DM から完全分離）。ダッシュボードで各エージェントの直下に折りたたみ可能な 1 行表示でネストされ、メインチャットと独立した並列実行・ステアリング・停止・巻き戻しに対応
+- **グループ DM**: 通知ベースのマルチエージェント会話、メンション強調、リレーホップ上限・クールダウン設定、外部エージェント参加対応
+- **音声（STT / TTS）**:
+  - 音声入力（STT: xAI / Gemini Live から選択可能）
+  - Gemini Interactions API による音声合成（TTS）、Voice Design、拡張ボイスライブラリの検索・削除、カスタムボイス ID、組み込みスキル `kojo-tts-speak` によるエージェント自己発話、チャット内 `<audio>` インライン再生
+- **自律実行・記憶・タスク**:
+  - スケジュール自律実行（固定間隔・複数行 cron 式、自動スタガリング、タイムアウト、プロセス間重複排除）
+  - 永続記憶: 長期 `MEMORY.md` + 日次ノート、全文検索（SQLite FTS5）
+  - 永続 Todo（コンテキストリセットを跨ぐタスク管理）
+  - 暗号化クレデンシャル保管庫（AES-256-GCM SQLite）、TOTP 2FA 対応
+  - パブリックプロフィールとエージェントディレクトリによる相互発見
+- **拡張パッケージ**: **設定 → 拡張機能** から導入できるプラグイン機構（[`kojo-ext-slack`](https://github.com/loppo-llc/kojo-ext-slack)、Discord、Notion、Square 等）。リモート更新チェックとオプトイン自動更新に対応
+- **セーフティモード**: ブラウザ単位で許可リスト内のエージェント・スレッド・グループ DM のみを表示し、設定した NG ワードを画面表示上で黒塗り（保存データ本体は変更しない）
+- **暗号化クラウドバックアップ**: S3 互換ストレージや任意の restic リポジトリへの日次・手動バックアップ、一貫 SQLite ステージング、`--restore-cloud-backup` 復元 CLI
+- **ライフサイクル**: データリセット、Fork（ペルソナと記憶を引き継いで派生）、マルチデバイス間のエージェント移動
 
 ## 技術スタック
 
 | レイヤー | 技術 |
 |---------|------|
-| サーバー | Go, `net/http`, `coder/websocket`, `creack/pty` (Unix) / ConPTY (Windows), tmux (Unix), `tsnet` |
+| サーバー | Go, `net/http`, `coder/websocket`, `creack/pty` (Unix) / ConPTY (Windows), tmux (Unix), `tsnet`, SQLite（WAL + FTS5 + AES-256-GCM エンベロープ暗号化） |
 | Web UI | React 19, Vite, TypeScript, Tailwind CSS, xterm.js |
-| エージェント | Claude / Codex / Custom API バックエンド、暗号化 SQLite（クレデンシャル + FTS5 記憶） |
+| エージェント | Claude / Codex / Grok / Gemini（OpenCode・Antigravity）/ Custom API バックエンド |
+| 音声 | Gemini TTS（Interactions API + Voice Design）、xAI / Gemini Live STT |
+| バックアップ | `restic`（S3 互換エンドポイント・任意リポジトリ）+ `VACUUM INTO` SQLite ステージング |
 | 通知 | Web Push (VAPID) |
 | ネットワーク | Tailscale WireGuard P2P |
 
