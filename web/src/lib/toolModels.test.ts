@@ -145,17 +145,19 @@ describe("toolModels — Opus 5 / effort defaults", () => {
     expect(defaultEffortForModel("gpt-5.4")).toBe("medium");
   });
 
-  it("lists exactly the public codex models, newest first, and defaults to gpt-6.2-astra", () => {
-    // codex CLI 0.167.0 models_cache.json, visibility "list" only —
-    // gpt-reserve and codex-auto-review are hidden and stay out. Order
-    // follows the cache's priority: gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-sol,
-    // gpt-6.1-terra, gpt-6-astra, gpt-6-sol, gpt-6-luna. The trailing gpt-5.5
-    // and older are no longer in the cache and stay listed for existing agents.
+  it("lists exactly the public codex models, newest first, and defaults to gpt-6.3-astra", () => {
+    // codex CLI 0.177.3 models_cache.json, visibility "list" plus previously
+    // listed models kept for existing agents — gpt-reserve and
+    // codex-auto-review are hidden and stay out. Order follows the cache's
+    // priority: gpt-6.2-sol, gpt-6.3-astra, gpt-6.2-astra, gpt-6.1-terra,
+    // gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna (followed by the
+    // gpt-5.6 family and trailing gpt-5.5 and older kept for existing agents).
     expect(modelsForTool("codex")).toEqual([
       "gpt-6.2-sol",
+      "gpt-6.3-astra",
       "gpt-6.2-astra",
-      "gpt-6.1-sol",
       "gpt-6.1-terra",
+      "gpt-6.1-sol",
       "gpt-6-astra",
       "gpt-6-sol",
       "gpt-6-luna",
@@ -168,14 +170,15 @@ describe("toolModels — Opus 5 / effort defaults", () => {
       "gpt-5.3-codex",
       "gpt-5.2",
     ]);
-    expect(defaultModelForTool("codex")).toBe("gpt-6.2-astra");
+    expect(defaultModelForTool("codex")).toBe("gpt-6.3-astra");
   });
 
-  it("the gpt-6.2, gpt-6.1 and gpt-6 families support xhigh and max; astra and 6.1-terra default to low", () => {
-    // codex CLI 0.167.0 models_cache.json default_reasoning_level.
-    for (const m of ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna"]) {
+  it("gpt-6.3-astra and the gpt-6.2, gpt-6.1 and gpt-6 families support xhigh and max; astra and 6.1-terra default to low", () => {
+    // codex CLI 0.177.3 models_cache.json default_reasoning_level.
+    for (const m of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna"]) {
       expect(effortLevelsForModel(m)).toEqual(["low", "medium", "high", "xhigh", "max"]);
     }
+    expect(defaultEffortForModel("gpt-6.3-astra")).toBe("low");
     expect(defaultEffortForModel("gpt-6.2-sol")).toBe("medium");
     expect(defaultEffortForModel("gpt-6.2-astra")).toBe("low");
     expect(defaultEffortForModel("gpt-6.1-sol")).toBe("medium");
@@ -247,8 +250,9 @@ describe("toolModels — Opus 5 / effort defaults", () => {
   });
 });
 
-describe("sessionEffortLevelsForModel — ultra is session-only", () => {
-  it("adds ultra for the gpt-6.2 family, gpt-6.1-sol, gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-5.6-sol and gpt-5.6-terra", () => {
+describe("sessionEffortLevelsForModel — ultra and persistent are session-only", () => {
+  it("adds ultra for gpt-6.3-astra, the gpt-6.2 family, gpt-6.1-sol, gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-5.6-sol and gpt-5.6-terra; persistent for gpt-6.3-astra only", () => {
+    expect(sessionEffortLevelsForModel("gpt-6.3-astra").slice(-3)).toEqual(["max", "ultra", "persistent"]);
     expect(sessionEffortLevelsForModel("gpt-6.2-sol").slice(-2)).toEqual(["max", "ultra"]);
     expect(sessionEffortLevelsForModel("gpt-6.2-astra").slice(-2)).toEqual(["max", "ultra"]);
     expect(sessionEffortLevelsForModel("gpt-6.1-sol").slice(-2)).toEqual(["max", "ultra"]);
@@ -259,20 +263,22 @@ describe("sessionEffortLevelsForModel — ultra is session-only", () => {
     expect(sessionEffortLevelsForModel("gpt-6-astra").slice(-2)).toEqual(["max", "ultra"]);
     expect(sessionEffortLevelsForModel("gpt-5.6-sol")).toContain("ultra");
     expect(sessionEffortLevelsForModel("gpt-5.6-terra")).toContain("ultra");
-  });
-
-  it("does not add ultra for gpt-6-luna, gpt-5.6-luna or other models", () => {
-    expect(sessionEffortLevelsForModel("gpt-6-luna")).not.toContain("ultra");
-    expect(sessionEffortLevelsForModel("gpt-5.6-luna")).not.toContain("ultra");
-    expect(sessionEffortLevelsForModel("gpt-5.5")).not.toContain("ultra");
-    expect(sessionEffortLevelsForModel("claude-fable-5-2")).not.toContain("ultra");
-    expect(sessionEffortLevelsForModel("claude-fable-5-1")).not.toContain("ultra");
-    expect(sessionEffortLevelsForModel("claude-fable-5")).not.toContain("ultra");
-  });
-
-  it("agent-facing effortLevelsForModel never offers ultra", () => {
     for (const m of ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra"]) {
+      expect(sessionEffortLevelsForModel(m)).not.toContain("persistent");
+    }
+  });
+
+  it("does not add ultra or persistent for gpt-6-luna, gpt-5.6-luna or other models", () => {
+    for (const m of ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.5", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5"]) {
+      expect(sessionEffortLevelsForModel(m)).not.toContain("ultra");
+      expect(sessionEffortLevelsForModel(m)).not.toContain("persistent");
+    }
+  });
+
+  it("agent-facing effortLevelsForModel never offers ultra or persistent", () => {
+    for (const m of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra"]) {
       expect(effortLevelsForModel(m)).not.toContain("ultra" as never);
+      expect(effortLevelsForModel(m)).not.toContain("persistent" as never);
     }
   });
 });

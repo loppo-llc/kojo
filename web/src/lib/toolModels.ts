@@ -11,12 +11,13 @@ export const toolModels: Record<string, ToolModelConfig> = {
     models: ["sonnet", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "opus", "claude-opus-5-5", "claude-opus-5", "fable", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "haiku", "claude-haiku-5-5"],
   },
   codex: {
-    default: "gpt-6.2-astra",
+    default: "gpt-6.3-astra",
     models: [
       "gpt-6.2-sol",
+      "gpt-6.3-astra",
       "gpt-6.2-astra",
-      "gpt-6.1-sol",
       "gpt-6.1-terra",
+      "gpt-6.1-sol",
       "gpt-6-astra",
       "gpt-6-sol",
       "gpt-6-luna",
@@ -100,21 +101,23 @@ export type EffortLevel = (typeof effortLevels)[number];
  */
 const xhighModels = new Set(["opus", "sonnet", "fable", "haiku", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-4-8", "claude-opus-4-7"]);
 const codexEffortModels = new Set(toolModels.codex.models);
-// codex CLI 0.167.0 models_cache.json: the gpt-6.2 family (sol, astra), the
-// gpt-6.1 family (sol, terra), the gpt-6 family (sol, astra, luna) and the
-// gpt-5.6 family advertise low/medium/high/xhigh/max (all of them except
-// gpt-6-luna and gpt-5.6-luna also list "ultra", which kojo's effort scale
-// doesn't model). Older gpt-5.x models stop at xhigh.
+// codex CLI 0.177.3 models_cache.json: gpt-6.3-astra, the gpt-6.2 family
+// (sol, astra), the gpt-6.1 family (sol, terra), the gpt-6 family
+// (sol, astra, luna) and the gpt-5.6 family advertise low/medium/high/xhigh/max
+// (all of them except gpt-6-luna and gpt-5.6-luna also list "ultra", and
+// gpt-6.3-astra also lists "persistent"; kojo's per-agent effort scale doesn't
+// model either). Older gpt-5.x models stop at xhigh.
 // Keep in sync with agent.go codexMaxEffortModels.
-const codexMaxModels = new Set(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]);
-// codex CLI 0.167.0 models_cache.json default_reasoning_level: gpt-6.2-astra,
-// gpt-6.1-terra and gpt-6-astra default to "low" (the low-default set has
-// shifted between the astra models, gpt-5.6-sol and the gpt-6.1 family across
-// CLI releases; re-check the cache on each update). gpt-5.5 (no longer in the
-// cache; last seen in 0.159.2) is the one codex model that defaults to
-// "xhigh". Every other codex model, including gpt-6.2-sol and gpt-6.1-sol,
-// defaults to "medium". Models missing from the cache (gpt-5.4 and older) keep "medium".
-const codexLowDefaultModels = new Set(["gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra"]);
+const codexMaxModels = new Set(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]);
+// codex CLI 0.177.3 models_cache.json default_reasoning_level: gpt-6.3-astra,
+// gpt-6.2-astra, gpt-6.1-terra and gpt-6-astra default to "low" (the
+// low-default set has shifted between the astra models, gpt-5.6-sol and the
+// gpt-6.1 family across CLI releases; re-check the cache on each update).
+// gpt-5.5 (no longer in the cache; last seen in 0.159.2) is the one codex model
+// that defaults to "xhigh". Every other codex model, including gpt-6.2-sol and
+// gpt-6.1-sol, defaults to "medium". Models missing from the cache (gpt-5.4 and
+// older) keep "medium".
+const codexLowDefaultModels = new Set(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra"]);
 const codexXhighDefaultModels = new Set(["gpt-5.5"]);
 // Claude models whose API default effort is "medium" rather than "high":
 // https://platform.claude.com/docs/en/models/opus-5-5/overview (fetched
@@ -164,22 +167,26 @@ export function supportsEffort(tool: string): boolean {
   return tool === "claude" || tool === "grok" || tool === "codex" || tool === "gemini-api" || tool === "gemini-agy";
 }
 
-// codex CLI 0.167.0: gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-sol, gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-5.6-sol and gpt-5.6-terra
+// codex CLI 0.177.3: gpt-6.3-astra, gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-sol,
+// gpt-6.1-terra, gpt-6-sol, gpt-6-astra, gpt-5.6-sol and gpt-5.6-terra
 // additionally advertise the "ultra" reasoning level (multi-agent
-// orchestration mode); gpt-6-luna and gpt-5.6-luna stop at max. It is a different beast from the plain effort
-// ladder — long-running and expensive — so kojo's per-agent effort scale
-// intentionally stops at "max"; ultra is offered ONLY as a per-session
-// choice in NewSession.
-const codexUltraModels = new Set(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra"]);
+// orchestration mode); gpt-6.3-astra also advertises "persistent" (keep working
+// on long-running tasks); gpt-6-luna and gpt-5.6-luna stop at max. Both are
+// different beasts from the plain effort ladder — long-running and expensive —
+// so kojo's per-agent effort scale intentionally stops at "max"; ultra and
+// persistent are offered ONLY as per-session choices in NewSession.
+const codexUltraModels = new Set(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra"]);
+const codexPersistentModels = new Set(["gpt-6.3-astra"]);
 
 /**
  * Effort levels offered when starting an ad-hoc session for the given
- * model: the model's regular ladder plus "ultra" where the codex CLI
- * advertises it. NOT used for agent settings.
+ * model: the model's regular ladder plus "ultra" / "persistent" where the
+ * codex CLI advertises them. NOT used for agent settings.
  */
 export function sessionEffortLevelsForModel(model: string, tool?: string): string[] {
   const levels: string[] = [...effortLevelsForModel(model, tool)];
   if (codexUltraModels.has(model)) levels.push("ultra");
+  if (codexPersistentModels.has(model)) levels.push("persistent");
   return levels;
 }
 

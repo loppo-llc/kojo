@@ -185,7 +185,7 @@ var xhighModels = map[string]bool{
 	// grok-4.5; none offers max. Keep this in sync with
 	// web/src/lib/toolModels.ts xhighModels / grokXhighModels.
 	"grok-4.7": true, "grok-4.7-build-fast": true, "grok-4.6": true,
-	"gpt-6.2-sol": true, "gpt-6.2-astra": true,
+	"gpt-6.3-astra": true, "gpt-6.2-sol": true, "gpt-6.2-astra": true,
 	"gpt-6.1-sol": true, "gpt-6.1-terra": true, "gpt-6-sol": true, "gpt-6-astra": true, "gpt-6-luna": true,
 	"gpt-5.6-sol": true, "gpt-5.6-terra": true, "gpt-5.6-luna": true,
 	"gpt-5.5": true, "gpt-5.4": true, "gpt-5.4-mini": true,
@@ -193,7 +193,7 @@ var xhighModels = map[string]bool{
 }
 
 var codexEffortModels = map[string]bool{
-	"gpt-6.2-sol": true, "gpt-6.2-astra": true,
+	"gpt-6.3-astra": true, "gpt-6.2-sol": true, "gpt-6.2-astra": true,
 	"gpt-6.1-sol": true, "gpt-6.1-terra": true, "gpt-6-sol": true, "gpt-6-astra": true, "gpt-6-luna": true,
 	"gpt-5.6-sol": true, "gpt-5.6-terra": true, "gpt-5.6-luna": true,
 	"gpt-5.5": true, "gpt-5.4": true, "gpt-5.4-mini": true,
@@ -201,15 +201,16 @@ var codexEffortModels = map[string]bool{
 }
 
 // codexMaxEffortModels lists codex models that support the "max" effort
-// level. codex CLI 0.167.0 models_cache.json advertises
-// low/medium/high/xhigh/max for the gpt-6.2 family (sol, astra), the gpt-6.1
-// family (sol, terra), the gpt-6 family (sol, astra, luna) and the gpt-5.6
-// family (sol, terra, luna). Within those, every model except gpt-6-luna and
-// gpt-5.6-luna also lists "ultra", which kojo's effort scale doesn't
-// model. Older gpt-5.x models stop at xhigh. Keep in sync with
-// web/src/lib/toolModels.ts codexMaxModels.
+// level. codex CLI 0.177.3 models_cache.json advertises
+// low/medium/high/xhigh/max for gpt-6.3-astra, the gpt-6.2 family (sol, astra),
+// the gpt-6.1 family (sol, terra), the gpt-6 family (sol, astra, luna) and the
+// gpt-5.6 family (sol, terra, luna). Within those, every model except
+// gpt-6-luna and gpt-5.6-luna also lists "ultra", and gpt-6.3-astra also lists
+// "persistent"; kojo's per-agent effort scale doesn't model either (both are
+// session-only in NewSession). Older gpt-5.x models stop at xhigh. Keep in sync
+// with web/src/lib/toolModels.ts codexMaxModels.
 var codexMaxEffortModels = map[string]bool{
-	"gpt-6.2-sol": true, "gpt-6.2-astra": true,
+	"gpt-6.3-astra": true, "gpt-6.2-sol": true, "gpt-6.2-astra": true,
 	"gpt-6.1-sol": true, "gpt-6.1-terra": true, "gpt-6-sol": true, "gpt-6-astra": true, "gpt-6-luna": true,
 	"gpt-5.6-sol": true, "gpt-5.6-terra": true, "gpt-5.6-luna": true,
 }
