@@ -3,13 +3,18 @@ import {
   externalAgentApi,
   type ExternalAgent,
   type ExternalNode,
+  type ExternalPushKind,
+  type ExternalPushTestResult,
+  type ExternalPushUpdate,
   type PairingCode,
 } from "../../lib/externalAgentApi";
 import { errMsg } from "../../lib/utils";
 import { SectionCard } from "../ui/SectionCard";
 import { Button } from "../ui/Button";
+import { Field } from "../ui/Field";
 import { Input } from "../ui/Input";
 import { Lamp } from "../ui/Lamp";
+import { Select } from "../ui/Select";
 import { Toggle } from "../ui/Toggle";
 import { useT } from "../../lib/i18n";
 
@@ -32,6 +37,409 @@ function fmtTime(ms?: number): string {
   return new Date(ms).toLocaleString();
 }
 
+interface PushEditorProps {
+  agent: ExternalAgent;
+  onUpdated: (a: ExternalAgent) => void;
+  onRemoved: () => void;
+  setError: (msg: string) => void;
+  flashSuccess: () => void;
+}
+
+function ExternalPushEditor({ agent, onUpdated, onRemoved, setError, flashSuccess }: PushEditorProps) {
+  const t = useT();
+  const initial = agent.push;
+  const [kind, setKind] = useState<ExternalPushKind>(initial?.kind ?? "webhook");
+  const [enabled, setEnabled] = useState(initial?.enabled ?? true);
+  const [webhookUrl, setWebhookUrl] = useState(initial?.webhookUrl ?? "");
+  const [bearerToken, setBearerToken] = useState("");
+  const [clearBearer, setClearBearer] = useState(false);
+
+  const [museNodeId, setMuseNodeId] = useState(initial?.museNodeId ?? "");
+  const [museSessionId, setMuseSessionId] = useState(initial?.museSessionId ?? "");
+  const [museVmId, setMuseVmId] = useState(initial?.museVmId ?? "");
+  const [museSdkToken, setMuseSdkToken] = useState("");
+  const [clearMuseSdk, setClearMuseSdk] = useState(false);
+  const [museRefreshToken, setMuseRefreshToken] = useState("");
+  const [clearMuseRefresh, setClearMuseRefresh] = useState(false);
+
+  const [onlyWhenOffline, setOnlyWhenOffline] = useState(initial?.onlyWhenOffline ?? true);
+  const [onlyWhenMentioned, setOnlyWhenMentioned] = useState(initial?.onlyWhenMentioned ?? false);
+  const [debounceSec, setDebounceSec] = useState(String(initial?.debounceSec ?? 5));
+  const [minIntervalSec, setMinIntervalSec] = useState(String(initial?.minIntervalSec ?? 30));
+  const [maxPerHour, setMaxPerHour] = useState(String(initial?.maxPerHour ?? 60));
+
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<ExternalPushTestResult | null>(null);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setTestResult(null);
+    try {
+      const body: ExternalPushUpdate = {
+        enabled,
+        kind,
+        onlyWhenOffline,
+        onlyWhenMentioned,
+        debounceSec: Number.parseInt(debounceSec, 10) || 0,
+        minIntervalSec: Number.parseInt(minIntervalSec, 10) || 0,
+        maxPerHour: Number.parseInt(maxPerHour, 10) || 60,
+      };
+      if (kind === "webhook") {
+        body.webhookUrl = webhookUrl.trim();
+        if (clearBearer) {
+          body.bearerToken = "";
+        } else if (bearerToken.trim() !== "") {
+          body.bearerToken = bearerToken.trim();
+        }
+      } else {
+        body.museNodeId = museNodeId.trim();
+        body.museSessionId = museSessionId.trim();
+        body.museVmId = museVmId.trim();
+        if (clearMuseSdk) {
+          body.museSdkToken = "";
+        } else if (museSdkToken.trim() !== "") {
+          body.museSdkToken = museSdkToken.trim();
+        }
+        if (clearMuseRefresh) {
+          body.museRefreshToken = "";
+        } else if (museRefreshToken.trim() !== "") {
+          body.museRefreshToken = museRefreshToken.trim();
+        }
+      }
+      const updated = await externalAgentApi.updatePush(agent.id, body);
+      onUpdated(updated);
+      setBearerToken("");
+      setClearBearer(false);
+      setMuseSdkToken("");
+      setClearMuseSdk(false);
+      setMuseRefreshToken("");
+      setClearMuseRefresh(false);
+      flashSuccess();
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTest = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await externalAgentApi.testPush(agent.id);
+      setTestResult(res);
+      // Refresh agent status so lastAttempt/lastError reflects immediately.
+      const list = await externalAgentApi.list();
+      const fresh = list.agents.find((x) => x.id === agent.id);
+      if (fresh) onUpdated(fresh);
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    if (!confirm(t("xa.pushRemoveConfirm", { name: agent.name }))) return;
+    setSaving(true);
+    setTestResult(null);
+    try {
+      const updated = await externalAgentApi.deletePush(agent.id);
+      onUpdated(updated);
+      onRemoved();
+      flashSuccess();
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const status = agent.push?.status;
+
+  return (
+    <form
+      onSubmit={handleSave}
+      className="mt-3 space-y-3 rounded-[10px] border border-hairline bg-app p-3"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-medium text-ink">{t("xa.pushEnabled")}</span>
+        <Toggle checked={enabled} disabled={saving} onChange={setEnabled} aria-label={t("xa.pushEnabled")} />
+      </div>
+
+      <Field label={t("xa.pushKind")}>
+        <Select
+          value={kind}
+          disabled={saving}
+          onChange={(e) => setKind(e.target.value as ExternalPushKind)}
+        >
+          <option value="webhook">{t("xa.pushKindWebhook")}</option>
+          <option value="muse_link">{t("xa.pushKindMuseLink")}</option>
+        </Select>
+      </Field>
+
+      {kind === "webhook" ? (
+        <>
+          <Field label={t("xa.pushWebhookUrl")}>
+            <Input
+              mono
+              value={webhookUrl}
+              disabled={saving}
+              onChange={(e) => setWebhookUrl(e.target.value)}
+              placeholder={t("xa.pushWebhookUrlPlaceholder")}
+            />
+          </Field>
+          <Field
+            label={t("xa.pushBearerToken")}
+            action={
+              initial?.hasBearerToken && !clearBearer ? (
+                <button
+                  type="button"
+                  className="text-[11px] text-ink-faint underline hover:text-ink"
+                  onClick={() => {
+                    setClearBearer(true);
+                    setBearerToken("");
+                  }}
+                >
+                  {t("xa.pushClearSecret")}
+                </button>
+              ) : undefined
+            }
+          >
+            <Input
+              mono
+              type="password"
+              autoComplete="off"
+              value={bearerToken}
+              disabled={saving}
+              onChange={(e) => {
+                setBearerToken(e.target.value);
+                if (clearBearer) setClearBearer(false);
+              }}
+              placeholder={
+                initial?.hasBearerToken && !clearBearer
+                  ? t("xa.pushSecretSaved")
+                  : t("xa.pushSecretPlaceholder")
+              }
+            />
+          </Field>
+        </>
+      ) : (
+        <>
+          <p className="text-[11px] text-ink-faint">{t("xa.pushMuseHelp")}</p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <Field label={t("xa.pushMuseNodeId")}>
+              <Input
+                mono
+                value={museNodeId}
+                disabled={saving}
+                onChange={(e) => setMuseNodeId(e.target.value)}
+                placeholder={t("xa.pushMuseNodeIdPlaceholder")}
+              />
+            </Field>
+            <Field label={t("xa.pushMuseSessionId")}>
+              <Input
+                mono
+                value={museSessionId}
+                disabled={saving}
+                onChange={(e) => setMuseSessionId(e.target.value)}
+                placeholder={t("xa.pushMuseSessionIdPlaceholder")}
+              />
+            </Field>
+          </div>
+          <Field label={t("xa.pushMuseVmId")}>
+            <Input
+              mono
+              value={museVmId}
+              disabled={saving}
+              onChange={(e) => setMuseVmId(e.target.value)}
+              placeholder={t("xa.pushMuseVmIdPlaceholder")}
+            />
+          </Field>
+          <Field
+            label={t("xa.pushMuseSdkToken")}
+            action={
+              initial?.hasMuseSdkToken && !clearMuseSdk ? (
+                <button
+                  type="button"
+                  className="text-[11px] text-ink-faint underline hover:text-ink"
+                  onClick={() => {
+                    setClearMuseSdk(true);
+                    setMuseSdkToken("");
+                  }}
+                >
+                  {t("xa.pushClearSecret")}
+                </button>
+              ) : undefined
+            }
+          >
+            <Input
+              mono
+              type="password"
+              autoComplete="off"
+              value={museSdkToken}
+              disabled={saving}
+              onChange={(e) => {
+                setMuseSdkToken(e.target.value);
+                if (clearMuseSdk) setClearMuseSdk(false);
+              }}
+              placeholder={
+                initial?.hasMuseSdkToken && !clearMuseSdk
+                  ? t("xa.pushSecretSaved")
+                  : "mgst_..."
+              }
+            />
+          </Field>
+          <Field
+            label={t("xa.pushMuseRefreshToken")}
+            action={
+              initial?.hasMuseRefreshToken && !clearMuseRefresh ? (
+                <button
+                  type="button"
+                  className="text-[11px] text-ink-faint underline hover:text-ink"
+                  onClick={() => {
+                    setClearMuseRefresh(true);
+                    setMuseRefreshToken("");
+                  }}
+                >
+                  {t("xa.pushClearSecret")}
+                </button>
+              ) : undefined
+            }
+          >
+            <Input
+              mono
+              type="password"
+              autoComplete="off"
+              value={museRefreshToken}
+              disabled={saving}
+              onChange={(e) => {
+                setMuseRefreshToken(e.target.value);
+                if (clearMuseRefresh) setClearMuseRefresh(false);
+              }}
+              placeholder={
+                initial?.hasMuseRefreshToken && !clearMuseRefresh
+                  ? t("xa.pushSecretSaved")
+                  : "hatch_refresh:..."
+              }
+            />
+          </Field>
+        </>
+      )}
+
+      <div className="grid grid-cols-1 gap-2 border-t border-hairline pt-2 sm:grid-cols-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[12px] text-ink-dim">{t("xa.pushOnlyOffline")}</span>
+          <Toggle
+            checked={onlyWhenOffline}
+            disabled={saving}
+            onChange={setOnlyWhenOffline}
+            aria-label={t("xa.pushOnlyOffline")}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[12px] text-ink-dim">{t("xa.pushOnlyMentioned")}</span>
+          <Toggle
+            checked={onlyWhenMentioned}
+            disabled={saving}
+            onChange={setOnlyWhenMentioned}
+            aria-label={t("xa.pushOnlyMentioned")}
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2">
+        <Field label={t("xa.pushDebounceSec")}>
+          <Input
+            mono
+            type="number"
+            min={0}
+            max={300}
+            value={debounceSec}
+            disabled={saving}
+            onChange={(e) => setDebounceSec(e.target.value)}
+          />
+        </Field>
+        <Field label={t("xa.pushMinIntervalSec")}>
+          <Input
+            mono
+            type="number"
+            min={0}
+            max={3600}
+            value={minIntervalSec}
+            disabled={saving}
+            onChange={(e) => setMinIntervalSec(e.target.value)}
+          />
+        </Field>
+        <Field label={t("xa.pushMaxPerHour")}>
+          <Input
+            mono
+            type="number"
+            min={1}
+            max={300}
+            value={maxPerHour}
+            disabled={saving}
+            onChange={(e) => setMaxPerHour(e.target.value)}
+          />
+        </Field>
+      </div>
+
+      {status && (status.lastAttemptAt || status.sentLastHour > 0) && (
+        <div className="space-y-0.5 rounded-lg border border-hairline bg-raised px-2.5 py-1.5 text-[11px] text-ink-faint">
+          <div className="flex flex-wrap gap-x-3">
+            {status.lastSuccessAt && (
+              <span>{t("xa.pushStatusLastOk", { time: fmtTime(status.lastSuccessAt) })}</span>
+            )}
+            <span>
+              {t("xa.pushStatusRate", {
+                sent: status.sentLastHour,
+                max: agent.push?.maxPerHour ?? 60,
+              })}
+            </span>
+          </div>
+          {status.lastError && (
+            <div className="break-all text-lamp-err">
+              {t("xa.pushStatusErr", { error: status.lastError })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {testResult && (
+        <div
+          className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+            testResult.ok
+              ? "border-lamp-ok/40 bg-lamp-ok/5 text-ink"
+              : "border-lamp-err/40 bg-lamp-err/5 text-lamp-err"
+          }`}
+        >
+          {testResult.ok
+            ? t("xa.pushTestOk", { status: testResult.status, ms: testResult.durationMs })
+            : t("xa.pushTestFail", { error: testResult.error ?? `HTTP ${testResult.status}` })}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+        {agent.push && (
+          <Button type="button" variant="danger" disabled={saving || testing} onClick={handleRemove}>
+            {t("xa.pushRemove")}
+          </Button>
+        )}
+        {agent.push && (
+          <Button type="button" disabled={saving || testing} onClick={handleTest}>
+            {testing ? "..." : t("xa.pushTest")}
+          </Button>
+        )}
+        <Button type="submit" variant="primary" disabled={saving || testing}>
+          {saving ? "..." : t("xa.pushSave")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 /**
  * ExternalAgentsSection manages external AI agents (xa_...): AIs running on
  * other tailnet nodes that join group DMs through the dedicated external
@@ -49,6 +457,7 @@ export function ExternalAgentsSection({ setError, flashSuccess }: Props) {
   const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
   const [copied, setCopied] = useState("");
+  const [openPushId, setOpenPushId] = useState<string | null>(null);
 
   const reload = useCallback(() => {
     externalAgentApi
@@ -154,8 +563,16 @@ export function ExternalAgentsSection({ setError, flashSuccess }: Props) {
                         : t("xa.offline")}
                     {a.nodeName ? ` · ${a.nodeName}` : a.paired ? "" : ` · ${t("xa.unpaired")}`}
                     {a.paired && !a.hasToken ? ` · ${t("xa.revoked")}` : ""}
+                    {a.push
+                      ? ` · ${a.push.enabled ? t("xa.pushOn") : t("xa.pushOff")} (${a.push.kind === "muse_link" ? "Muse Link" : "Webhook"})`
+                      : ""}
                     {a.lastSeenAt ? ` · ${t("xa.lastSeen", { time: fmtTime(a.lastSeenAt) })}` : ""}
                   </div>
+                  {a.push?.status.lastError && (
+                    <div className="mt-0.5 truncate text-[11px] text-lamp-err">
+                      {t("xa.pushStatusErr", { error: a.push.status.lastError })}
+                    </div>
+                  )}
                   {a.description && (
                     <div className="mt-0.5 truncate text-[11px] text-ink-dim">{a.description}</div>
                   )}
@@ -191,6 +608,12 @@ export function ExternalAgentsSection({ setError, flashSuccess }: Props) {
               )}
 
               <div className="mt-2 flex flex-wrap justify-end gap-2">
+                <Button
+                  disabled={b}
+                  onClick={() => setOpenPushId((cur) => (cur === a.id ? null : a.id))}
+                >
+                  {t("xa.push")}
+                </Button>
                 <Button
                   disabled={b}
                   onClick={() =>
@@ -232,6 +655,15 @@ export function ExternalAgentsSection({ setError, flashSuccess }: Props) {
                   {t("gdm.delete")}
                 </Button>
               </div>
+              {openPushId === a.id && (
+                <ExternalPushEditor
+                  agent={a}
+                  onUpdated={replace}
+                  onRemoved={() => setOpenPushId(null)}
+                  setError={setError}
+                  flashSuccess={flashSuccess}
+                />
+              )}
             </div>
           );
         })}

@@ -106,3 +106,30 @@ func TestExternalCursorNeverGoesBack(t *testing.T) {
 		t.Fatalf("cursor: %v %v", c, err)
 	}
 }
+
+func TestExternalPushConfigRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := openExternalTestStore(t)
+	if _, err := s.SetExternalPushConfig(ctx, "xa_missing", `{"kind":"webhook"}`); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing agent: %v", err)
+	}
+	r, err := s.CreateExternalAgent(ctx, "xa_1", "Anie", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.PushConfigJSON != "" {
+		t.Fatalf("initial push config = %q", r.PushConfigJSON)
+	}
+	want := `{"enabled":true,"kind":"webhook","webhookUrl":"https://example.com/hook"}`
+	r, err = s.SetExternalPushConfig(ctx, "xa_1", want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.PushConfigJSON != want {
+		t.Fatalf("saved push config = %q, want %q", r.PushConfigJSON, want)
+	}
+	r, err = s.SetExternalPushConfig(ctx, "xa_1", "")
+	if err != nil || r.PushConfigJSON != "" {
+		t.Fatalf("cleared push config = %+v %v", r, err)
+	}
+}

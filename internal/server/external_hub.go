@@ -305,6 +305,7 @@ func (b externalBridge) LookupExternal(id string) (agent.ExternalInfo, bool) {
 
 func (b externalBridge) PublishExternal(id string, ev agent.ExternalEvent) {
 	b.s.external.hub.publish(id, ev)
+	b.s.enqueueExternalPush(id, ev)
 }
 
 func (b externalBridge) ExternalTrust(groupID string) string {
@@ -331,6 +332,8 @@ func (s *Server) onExternalAgentDeleted(id string) {
 		s.groupdms.RemoveExternal(id)
 	}
 	s.external.hub.forget(id)
+	s.external.pusher.forget(id)
+	s.deleteExternalPushSecrets(id)
 	if st := s.externalStore(); st != nil {
 		if _, err := st.DB().ExecContext(context.Background(),
 			`DELETE FROM external_agent_cursors WHERE external_id = ?`, id); err != nil {

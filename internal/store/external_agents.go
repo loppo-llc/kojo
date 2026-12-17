@@ -24,6 +24,7 @@ type ExternalAgentRecord struct {
 	PairingExpires int64 // unix millis, 0 = none
 	Enabled        bool
 	RatePerMin     int
+	PushConfigJSON string
 	LastSeenAt     int64
 	CreatedAt      int64
 	UpdatedAt      int64
@@ -48,14 +49,14 @@ var ErrPairingInvalid = errors.New("store: pairing code invalid or expired")
 
 const externalAgentCols = `id, name, description, COALESCE(stable_node_id,''), node_name,
   COALESCE(token_hash,''), token_gen, COALESCE(pairing_hash,''), COALESCE(pairing_expires,0),
-  enabled, rate_per_min, COALESCE(last_seen_at,0), created_at, updated_at`
+  enabled, rate_per_min, COALESCE(push_config_json,''), COALESCE(last_seen_at,0), created_at, updated_at`
 
 func scanExternalAgent(sc interface{ Scan(...any) error }) (*ExternalAgentRecord, error) {
 	var r ExternalAgentRecord
 	var enabled int
 	if err := sc.Scan(&r.ID, &r.Name, &r.Description, &r.StableNodeID, &r.NodeName,
 		&r.TokenHash, &r.TokenGen, &r.PairingHash, &r.PairingExpires,
-		&enabled, &r.RatePerMin, &r.LastSeenAt, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		&enabled, &r.RatePerMin, &r.PushConfigJSON, &r.LastSeenAt, &r.CreatedAt, &r.UpdatedAt); err != nil {
 		return nil, err
 	}
 	r.Enabled = enabled != 0
@@ -177,6 +178,21 @@ func (s *Store) UpdateExternalAgent(ctx context.Context, id string, p ExternalAg
 	return s.GetExternalAgent(ctx, id)
 }
 
+// SetExternalPushConfig replaces an alive external agent's outbound push
+// config JSON ("" clears it). Secrets are stored separately in CredentialStore.
+func (s *Store) SetExternalPushConfig(ctx context.Context, id, configJSON string) (*ExternalAgentRecord, error) {
+	res, err := s.db.ExecContext(ctx, `
+UPDATE external_agents SET push_config_json = ?, updated_at = ?
+WHERE id = ? AND deleted_at IS NULL`, configJSON, NowMillis(), id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetExternalAgent(ctx, id)
+}
+
 // SoftDeleteExternalAgent tombstones the row and drops its credentials.
 // The node's denylist row is deliberately kept.
 func (s *Store) SoftDeleteExternalAgent(ctx context.Context, id string) error {
@@ -188,7 +204,8 @@ func (s *Store) SoftDeleteExternalAgent(ctx context.Context, id string) error {
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx, `
 UPDATE external_agents SET deleted_at = ?, updated_at = ?, token_hash = NULL,
-  token_gen = token_gen + 1, pairing_hash = NULL, pairing_expires = NULL
+  token_gen = token_gen + 1, pairing_hash = NULL, pairing_expires = NULL,
+  push_config_json = ''
 WHERE id = ? AND deleted_at IS NULL`, now, now, id)
 	if err != nil {
 		return err
