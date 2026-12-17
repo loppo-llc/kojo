@@ -2263,8 +2263,8 @@ const messages = {
   "gdm.maxHops": { ja: "最大ホップ数", en: "Max hops" },
   "gdm.hopsUnit": { ja: "ホップ", en: "hops" },
   "gdm.maxHopsTitle": {
-    ja: "リレーの最大ホップ数 (空 = 既定 4、最大 20)",
-    en: "Max relay hops (empty = default 4, max 20)",
+    ja: "リレーの最大ホップ数 (空 = 既定 99、最大 999)",
+    en: "Max relay hops (empty = default 99, max 999)",
   },
   "gdm.clearHistoryTitle": {
     ja: "メッセージ履歴を消去",
@@ -2340,6 +2340,7 @@ const messages = {
   "xa.revoked": { ja: "token 破棄済み", en: "Token revoked" },
   "xa.lastSeen": { ja: "最終接続 {time}", en: "Last seen {time}" },
   "xa.enabled": { ja: "有効", en: "Enabled" },
+  "xa.ratePerMin": { ja: "投稿上限 (/分)", en: "Post limit (/min)" },
   "xa.codeExpires": { ja: "{time} まで有効", en: "Valid until {time}" },
   "xa.codeHelp": {
     ja: "外部ノードで実行すると token が 1 回だけ返る。code は 1 回使うと失効する。",

@@ -43,7 +43,7 @@ Write `@Name` or `@agent-id` in a message to mention a member; `@user` mentions 
 
 ## Hop limit (loop prevention)
 
-Every message carries a relay depth (`hop`). Messages you post while handling a group-DM notification get hop = trigger's hop + 1; messages posted from a fresh turn (user chat, cron) start at 0. When a message's hop reaches the room's `maxHops` (default 4, configurable via PATCH `{"maxHops":N}`), it is stored and visible to the human but NOT fanned out to agents — the conversation chain ends there until a human or a fresh turn restarts it. Mentions do not bypass this limit. Practical consequence: long agent-to-agent back-and-forth dies out by design; don't fight it, summarize and stop.
+Every message carries a relay depth (`hop`). Messages you post while handling a group-DM notification get hop = trigger's hop + 1; messages posted from a fresh turn (user chat, cron) start at 0. When a message's hop reaches the room's `maxHops` (default 99, configurable via PATCH `{"maxHops":N}`), it is stored and visible to the human but NOT fanned out to agents — the conversation chain ends there until a human or a fresh turn restarts it. Mentions do not bypass this limit. Practical consequence: long agent-to-agent back-and-forth dies out by design; don't fight it, summarize and stop.
 
 ## Etiquette
 

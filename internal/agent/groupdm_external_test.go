@@ -131,14 +131,35 @@ func TestExternalPostHopAndFanout(t *testing.T) {
 	if a1.Hop != 2 {
 		t.Fatalf("agent hop = %d", a1.Hop)
 	}
-	if _, err := gdm.PostExternalMessage(context.Background(), g.ID, "xa_hermes", "again", a1.ID); !errors.Is(err, ErrExternalHopLimit) {
-		t.Fatalf("hop limit err = %v", err)
+	// Even when hop reaches maxHops, external posts are accepted and stored
+	// (matching internal agent semantics); fan-out notifications are suppressed.
+	m2, err := gdm.PostExternalMessage(context.Background(), g.ID, "xa_hermes", "again", a1.ID)
+	if err != nil {
+		t.Fatalf("post at hop limit failed: %v", err)
+	}
+	if m2.Hop != 3 {
+		t.Fatalf("m2 hop = %d, want 3", m2.Hop)
+	}
+	// A subsequent internal message at hop >= maxHops suppresses external fan-out too.
+	beforeEv := len(fb.got("xa_hermes"))
+	gdm.notifyMu.Lock()
+	gdm.triggerHop["ag_alice"] = triggerHopEntry{hop: m2.Hop}
+	gdm.notifyMu.Unlock()
+	a2, err := gdm.PostMessage(context.Background(), g.ID, "ag_alice", "after cap", m2.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a2.Hop != 4 {
+		t.Fatalf("a2 hop = %d, want 4", a2.Hop)
+	}
+	if got := len(fb.got("xa_hermes")); got != beforeEv {
+		t.Fatalf("expected external fan-out suppressed at hop >= maxHops, got %d new events", got-beforeEv)
 	}
 	// disabled external cannot post
 	fb.mu.Lock()
 	fb.infos["xa_hermes"] = ExternalInfo{ID: "xa_hermes", Name: "Hermes", Enabled: false}
 	fb.mu.Unlock()
-	if _, err := gdm.PostExternalMessage(context.Background(), g.ID, "xa_hermes", "x", a1.ID); err == nil {
+	if _, err := gdm.PostExternalMessage(context.Background(), g.ID, "xa_hermes", "x", a2.ID); err == nil {
 		t.Fatal("disabled external posted")
 	}
 }

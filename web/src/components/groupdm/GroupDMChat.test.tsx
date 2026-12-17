@@ -15,8 +15,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../lib/groupdmApi", () => ({
   DEFAULT_GROUPDM_VENUE: "chatroom",
   USER_SENDER_ID: "user",
-  DEFAULT_MAX_HOPS: 4,
-  MAX_MAX_HOPS: 20,
+  DEFAULT_MAX_HOPS: 99,
+  MAX_MAX_HOPS: 999,
   setLastRead: mocks.setLastRead,
   getLastRead: vi.fn(() => null),
   clearLastRead: vi.fn(),
@@ -147,8 +147,8 @@ describe("GroupDMChat max hops setting", () => {
     });
     renderGroup();
 
-    const btn = await screen.findByTitle("Max relay hops (empty = default 4, max 20)");
-    expect(btn).toHaveTextContent("4hops");
+    const btn = await screen.findByTitle("Max relay hops (empty = default 99, max 999)");
+    expect(btn).toHaveTextContent("99hops");
 
     fireEvent.click(btn);
     const input = screen.getByLabelText("Max hops");
@@ -157,7 +157,7 @@ describe("GroupDMChat max hops setting", () => {
 
     await waitFor(() => expect(mocks.setMaxHops).toHaveBeenCalledWith("g1", 8));
     expect(
-      await screen.findByTitle("Max relay hops (empty = default 4, max 20)"),
+      await screen.findByTitle("Max relay hops (empty = default 99, max 999)"),
     ).toHaveTextContent("8hops");
   });
 });

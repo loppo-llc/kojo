@@ -458,6 +458,7 @@ export function ExternalAgentsSection({ setError, flashSuccess }: Props) {
   const [creating, setCreating] = useState(false);
   const [copied, setCopied] = useState("");
   const [openPushId, setOpenPushId] = useState<string | null>(null);
+  const [rateDrafts, setRateDrafts] = useState<Record<string, string>>({});
 
   const reload = useCallback(() => {
     externalAgentApi
@@ -607,7 +608,50 @@ export function ExternalAgentsSection({ setError, flashSuccess }: Props) {
                 </div>
               )}
 
-              <div className="mt-2 flex flex-wrap justify-end gap-2">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <form
+                  className="flex items-center gap-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const raw = (rateDrafts[a.id] ?? String(a.ratePerMin)).trim();
+                    const val = Number.parseInt(raw, 10);
+                    if (Number.isNaN(val) || val < 1 || val > 600 || val === a.ratePerMin) {
+                      setRateDrafts((p) => {
+                        const next = { ...p };
+                        delete next[a.id];
+                        return next;
+                      });
+                      return;
+                    }
+                    void run(a.id, async () => {
+                      replace(await externalAgentApi.update(a.id, { ratePerMin: val }));
+                      setRateDrafts((p) => {
+                        const next = { ...p };
+                        delete next[a.id];
+                        return next;
+                      });
+                      flashSuccess();
+                    });
+                  }}
+                >
+                  <label className="text-[11px] text-ink-faint" htmlFor={`xa-rate-${a.id}`}>
+                    {t("xa.ratePerMin")}
+                  </label>
+                  <input
+                    id={`xa-rate-${a.id}`}
+                    type="number"
+                    min={1}
+                    max={600}
+                    disabled={b}
+                    value={rateDrafts[a.id] ?? String(a.ratePerMin)}
+                    onChange={(e) =>
+                      setRateDrafts((p) => ({ ...p, [a.id]: e.target.value }))
+                    }
+                    onBlur={(e) => e.currentTarget.form?.requestSubmit()}
+                    className="w-16 rounded-lg border border-hairline bg-app px-2 py-0.5 text-center font-mono text-[11px] text-ink focus:border-copper focus:outline-none disabled:opacity-50"
+                  />
+                </form>
+                <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   disabled={b}
                   onClick={() => setOpenPushId((cur) => (cur === a.id ? null : a.id))}
@@ -654,6 +698,7 @@ export function ExternalAgentsSection({ setError, flashSuccess }: Props) {
                 >
                   {t("gdm.delete")}
                 </Button>
+                </div>
               </div>
               {openPushId === a.id && (
                 <ExternalPushEditor
