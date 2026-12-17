@@ -63,7 +63,8 @@ type externalState struct {
 	connMu sync.Mutex
 	conns  map[*trackedConn]netip.Addr
 
-	hub *externalHub
+	hub    *externalHub
+	pusher *externalPusher
 
 	cache externalCache
 
@@ -82,6 +83,7 @@ func newExternalState() *externalState {
 		lastTouch:    map[string]time.Time{},
 		conns:        map[*trackedConn]netip.Addr{},
 		hub:          newExternalHub(),
+		pusher:       newExternalPusher(),
 		buckets:      map[string]*externalBucket{},
 	}
 }
@@ -330,19 +332,20 @@ func (s *Server) allowPairAttempt(node string) bool {
 // ---------------------------------------------------------------------
 
 type externalAgentView struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	Description      string `json:"description"`
-	Paired           bool   `json:"paired"`
-	HasToken         bool   `json:"hasToken"`
-	NodeName         string `json:"nodeName,omitempty"`
-	Enabled          bool   `json:"enabled"`
-	RatePerMin       int    `json:"ratePerMin"`
-	Online           bool   `json:"online"`
-	PairingExpiresAt int64  `json:"pairingExpiresAt,omitempty"`
-	LastSeenAt       int64  `json:"lastSeenAt,omitempty"`
-	CreatedAt        int64  `json:"createdAt"`
-	UpdatedAt        int64  `json:"updatedAt"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	Description      string            `json:"description"`
+	Paired           bool              `json:"paired"`
+	HasToken         bool              `json:"hasToken"`
+	NodeName         string            `json:"nodeName,omitempty"`
+	Enabled          bool              `json:"enabled"`
+	RatePerMin       int               `json:"ratePerMin"`
+	Online           bool              `json:"online"`
+	Push             *externalPushView `json:"push,omitempty"`
+	PairingExpiresAt int64             `json:"pairingExpiresAt,omitempty"`
+	LastSeenAt       int64             `json:"lastSeenAt,omitempty"`
+	CreatedAt        int64             `json:"createdAt"`
+	UpdatedAt        int64             `json:"updatedAt"`
 }
 
 func (s *Server) externalView(r *store.ExternalAgentRecord) externalAgentView {
@@ -351,6 +354,7 @@ func (s *Server) externalView(r *store.ExternalAgentRecord) externalAgentView {
 		Paired: r.StableNodeID != "", HasToken: r.TokenHash != "",
 		NodeName: r.NodeName, Enabled: r.Enabled, RatePerMin: r.RatePerMin,
 		Online:     s.external.hub.online(r.ID),
+		Push:       s.externalPushView(r),
 		LastSeenAt: r.LastSeenAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 	if r.PairingHash != "" && r.PairingExpires > store.NowMillis() {
@@ -497,6 +501,7 @@ func (s *Server) handlePatchExternalAgent(w http.ResponseWriter, r *http.Request
 	s.onExternalAgentChanged(out.ID)
 	if !out.Enabled {
 		s.external.hub.disconnect(out.ID, "disabled")
+		s.external.pusher.cancel(out.ID)
 	}
 	writeJSONResponse(w, http.StatusOK, s.externalView(out))
 }
@@ -656,6 +661,7 @@ func (s *Server) shutdownExternal(ctx context.Context) {
 	if s.external == nil {
 		return
 	}
+	s.external.pusher.shutdown()
 	s.external.hub.shutdown()
 	s.external.mu.RLock()
 	srv := s.external.srv

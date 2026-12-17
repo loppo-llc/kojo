@@ -26,8 +26,6 @@ var (
 	// ErrExternalNotAllowed: the caller may not add an external agent
 	// (only Owner / ownerDeputy can), or the room kind forbids it.
 	ErrExternalNotAllowed = errors.New("external agents can only be added by the owner")
-	// ErrExternalHopLimit: an external post would reach the room's max hop.
-	ErrExternalHopLimit = errors.New("hop limit reached")
 	// ErrExternalDisabled: the external agent is disabled.
 	ErrExternalDisabled = errors.New("external agent is disabled")
 )

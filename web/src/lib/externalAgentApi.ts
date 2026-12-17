@@ -1,4 +1,59 @@
-import { get, post, patch, del } from "./httpClient";
+import { get, post, put, patch, del } from "./httpClient";
+
+export type ExternalPushKind = "webhook" | "muse_link";
+
+export interface ExternalPushStatus {
+  lastAttemptAt?: number;
+  lastSuccessAt?: number;
+  lastStatus?: number;
+  lastError?: string;
+  sentLastHour: number;
+}
+
+export interface ExternalPushConfig {
+  enabled: boolean;
+  kind: ExternalPushKind;
+  webhookUrl?: string;
+  hasBearerToken: boolean;
+  museNodeId?: string;
+  museSessionId?: string;
+  museVmId?: string;
+  hasMuseSdkToken?: boolean;
+  hasMuseRefreshToken?: boolean;
+  onlyWhenOffline: boolean;
+  onlyWhenMentioned: boolean;
+  debounceSec: number;
+  minIntervalSec: number;
+  maxPerHour: number;
+  status: ExternalPushStatus;
+}
+
+export interface ExternalPushUpdate {
+  enabled?: boolean;
+  kind: ExternalPushKind;
+  webhookUrl?: string;
+  /** Omit to keep existing secret; "" to clear; non-empty to replace. */
+  bearerToken?: string;
+  museNodeId?: string;
+  museSessionId?: string;
+  museVmId?: string;
+  /** Omit to keep existing secret; "" to clear; non-empty to replace. */
+  museSdkToken?: string;
+  /** Omit to keep existing secret; "" to clear; non-empty to replace. */
+  museRefreshToken?: string;
+  onlyWhenOffline?: boolean;
+  onlyWhenMentioned?: boolean;
+  debounceSec?: number;
+  minIntervalSec?: number;
+  maxPerHour?: number;
+}
+
+export interface ExternalPushTestResult {
+  ok: boolean;
+  status: number;
+  durationMs: number;
+  error?: string;
+}
 
 /** External AI agent registered by the owner (id "xa_..."). Mirrors the
  * server's externalAgentView. Times are unix millis. */
@@ -12,6 +67,7 @@ export interface ExternalAgent {
   enabled: boolean;
   ratePerMin: number;
   online: boolean;
+  push?: ExternalPushConfig;
   pairingExpiresAt?: number;
   lastSeenAt?: number;
   createdAt: number;
@@ -57,6 +113,14 @@ export const externalAgentApi = {
   pairingCode: (id: string) => post<PairingCode>(`/api/v1/external-agents/${id}/pairing-code`),
 
   revoke: (id: string) => post<ExternalAgent>(`/api/v1/external-agents/${id}/revoke`),
+
+  updatePush: (id: string, body: ExternalPushUpdate) =>
+    put<ExternalAgent>(`/api/v1/external-agents/${id}/push`, body),
+
+  deletePush: (id: string) => del<ExternalAgent>(`/api/v1/external-agents/${id}/push`),
+
+  testPush: (id: string) =>
+    post<ExternalPushTestResult>(`/api/v1/external-agents/${id}/push/test`),
 
   listNodes: () =>
     get<{ nodes: ExternalNode[] | null }>("/api/v1/external-nodes").then((r) => r.nodes ?? []),

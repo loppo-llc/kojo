@@ -22,10 +22,10 @@ import (
 // (humans see it) but is not fanned out to agents — structural loop
 // prevention that no prompt advice can bypass. Configurable per room via
 // GroupDM.MaxHops.
-const defaultMaxHops = 4
+const defaultMaxHops = 99
 
 // maxMaxHops is the upper clamp for a room's configured MaxHops.
-const maxMaxHops = 20
+const maxMaxHops = 999
 
 // maxNotifyAttempts bounds delivery retries for non-transient failures
 // before the batch is dead-lettered. Transient busy/resetting re-defers
@@ -196,20 +196,19 @@ type GroupDMManager struct {
 	// an unheld *sync.Mutex is small. Same trade-off as
 	// Manager.patchMus.
 	patchMus keyedMutex
-
 }
 
 // NewGroupDMManager creates a new GroupDMManager.
 func NewGroupDMManager(agentMgr *Manager, logger *slog.Logger) *GroupDMManager {
 	m := &GroupDMManager{
-		groups:                make(map[string]*GroupDM),
-		agentMgr:              agentMgr,
-		logger:                logger,
-		notify:                make(map[string]*notifyState),
-		triggerHop:            make(map[string]triggerHopEntry),
-		latestMsgID:           make(map[string]string),
-		deleting:              make(map[string]bool),
-		persistGen:            make(map[string]int64),
+		groups:      make(map[string]*GroupDM),
+		agentMgr:    agentMgr,
+		logger:      logger,
+		notify:      make(map[string]*notifyState),
+		triggerHop:  make(map[string]triggerHopEntry),
+		latestMsgID: make(map[string]string),
+		deleting:    make(map[string]bool),
+		persistGen:  make(map[string]int64),
 	}
 	m.load()
 	return m
@@ -744,10 +743,9 @@ func (m *GroupDMManager) PostMessageStrict(ctx context.Context, groupID, agentID
 
 // PostExternalMessage posts on behalf of an external AI agent ("xa_...").
 // CAS is mandatory and the hop is derived from the message the caller
-// replied to (hop(expectedLatest)+1); a post that would reach the room's
-// max hop is refused with ErrExternalHopLimit, because an external agent
-// reacts to events on its own and suppressing kojo-side notifications
-// alone would not stop an external<->agent loop.
+// replied to (hop(expectedLatest)+1). Just like internal agent posts, a post
+// whose hop reaches the room's maxHops is still stored for humans, while
+// further agent / external fan-out notifications are suppressed.
 func (m *GroupDMManager) PostExternalMessage(ctx context.Context, groupID, externalID, content, expectedLatestID string) (*GroupMessage, error) {
 	if !IsExternalID(externalID) {
 		return nil, fmt.Errorf("%w: %s", ErrAgentNotFound, externalID)
@@ -936,10 +934,6 @@ func (m *GroupDMManager) postMessage(ctx context.Context, groupID, agentID, cont
 					hop = prev[0].Hop + 1
 				}
 			}
-			if hop >= maxHops {
-				m.mu.Unlock()
-				return nil, fmt.Errorf("%w: hop %d reaches the room limit %d; wait for the operator", ErrExternalHopLimit, hop, maxHops)
-			}
 		}
 	} else if requireCAS {
 		// Mandatory-CAS caller on an (in-cache) empty room: enforce
@@ -983,18 +977,17 @@ func (m *GroupDMManager) postMessage(ctx context.Context, groupID, agentID, cont
 
 	// Notify other members asynchronously (unless suppressed to prevent
 	// loops). Hop limit is structural loop prevention: once a message's
-	// relay depth reaches the room's max, agent fan-out is suppressed
-	// entirely — the message stays in the transcript for humans, but no
-	// agent is notified, so the chain terminates. Mentions do NOT pierce
-	// this limit (they only pierce cooldown).
-	// External recipients get every message as an event (they decide
-	// for themselves); only their muted setting is honoured.
-	m.publishExternalMessage(groupID, msg, recipients)
-	if notify {
-		if msg.Hop >= maxHops {
-			m.logger.Info("groupdm agent fan-out suppressed (hop limit)",
-				"group", groupID, "message", msg.ID, "hop", msg.Hop, "maxHops", maxHops)
-		} else {
+	// relay depth reaches the room's max, fan-out (both internal agent
+	// notifications and external event/push fan-out) is suppressed — the
+	// message stays in the transcript for humans, so the chain terminates
+	// without rejecting the post itself. Mentions do NOT pierce this limit
+	// (they only pierce cooldown).
+	if msg.Hop >= maxHops {
+		m.logger.Info("groupdm agent fan-out suppressed (hop limit)",
+			"group", groupID, "message", msg.ID, "hop", msg.Hop, "maxHops", maxHops)
+	} else {
+		m.publishExternalMessage(groupID, msg, recipients)
+		if notify {
 			for _, r := range recipients {
 				if IsExternalID(r.AgentID) {
 					continue

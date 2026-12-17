@@ -92,13 +92,22 @@ func TestExternalGroupAPI(t *testing.T) {
 	if _, out := xcall(t, h, "GET", "/v1/updates?wait=0", node, tok, ""); len(out["updates"].([]any)) != 0 {
 		t.Fatalf("pending after own post: %v", out)
 	}
-	// stale cursor
-	if rr, out := xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"again","expectedLatestId":"`+um.ID+`"}`); rr.Code != 409 || out["error"] != "stale_expected_id" {
-		t.Fatalf("stale = %d %v", rr.Code, out)
+	// stale cursor (409 conflicts must not consume rate-limit tokens)
+	for i := 0; i < 4; i++ {
+		if rr, out := xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"again","expectedLatestId":"`+um.ID+`"}`); rr.Code != 409 || out["error"] != "stale_expected_id" {
+			t.Fatalf("stale #%d = %d %v", i, rr.Code, out)
+		}
 	}
-	// rate limit (3/min; 2 used)
-	xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"x","expectedLatestId":"bogus"}`)
-	if rr, _ := xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"x","expectedLatestId":"bogus"}`); rr.Code != 429 || rr.Header().Get("Retry-After") == "" {
+	// rate limit (3/min; 1 post used above → 2 more succeed, 4th returns 429)
+	lastID := out["id"].(string)
+	for i := 0; i < 2; i++ {
+		rr, posted := xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"ok","expectedLatestId":"`+lastID+`"}`)
+		if rr.Code != 200 {
+			t.Fatalf("post #%d = %d %s", i+2, rr.Code, rr.Body.String())
+		}
+		lastID = posted["id"].(string)
+	}
+	if rr, _ := xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"over","expectedLatestId":"`+lastID+`"}`); rr.Code != 429 || rr.Header().Get("Retry-After") == "" {
 		t.Fatalf("rate = %d", rr.Code)
 	}
 

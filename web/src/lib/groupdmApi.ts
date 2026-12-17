@@ -13,8 +13,8 @@ export const USER_SENDER_ID = "user";
 export type GroupDMKind = "group" | "dm";
 
 /** Server default when maxHops is 0/unset. */
-export const DEFAULT_MAX_HOPS = 4;
-export const MAX_MAX_HOPS = 20;
+export const DEFAULT_MAX_HOPS = 99;
+export const MAX_MAX_HOPS = 999;
 
 export interface GroupDMInfo {
   id: string;
