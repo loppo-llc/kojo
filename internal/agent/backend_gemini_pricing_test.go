@@ -12,6 +12,8 @@ func TestGeminiPriceAt_DateSwitch(t *testing.T) {
 		at               time.Time
 		in, out, cacheRd float64
 	}{
+		{"gemini-helium", time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC), 1.50, 7.50, 0.075},
+		{"gemini-helium", time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC), 1.50, 7.50, 0.075},
 		{"gemini-4-neon", time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC), 3.00, 15.00, 0.15},
 		{"gemini-4-neon", time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC), 3.00, 15.00, 0.15},
 		{"gemini-4-hydrogen", time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC), 1.50, 7.50, 0.075},

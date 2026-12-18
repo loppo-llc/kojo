@@ -16,12 +16,17 @@ import "time"
 // free tier, which kojo does not distinguish; implicit caching only),
 // https://aistudio.google.com/docs/whats-new-gemini-4-neon (Gemini 4 Neon,
 // 2026-11-18: flat paid-tier rate across the full 1M window with no
-// step-up; paid tier only, implicit caching only) and
+// step-up; paid tier only, implicit caching only),
+// https://aistudio.google.com/docs/whats-new-gemini-helium (Gemini Helium,
+// 2026-12-18: flat paid-tier rate across the full 1M window with no
+// step-up; also on the free tier, which kojo does not distinguish; implicit
+// caching only) and
 // https://ai.google.dev/gemini-api/docs/generate-content/whats-new-gemini-3.8
 // (gemini-3.8-flash). Output rates include thinking tokens. None of the
 // models has a long-context tier on the Standard tab, so one rate applies
 // to the whole request.
 //
+//	gemini-helium                        in $1.50 / out $7.50  / cached $0.075
 //	gemini-4-neon                        in $3.00 / out $15.00 / cached $0.15
 //	gemini-4-hydrogen                    in $1.50 / out $7.50  / cached $0.075
 //	gemini-4-carbon,
@@ -40,6 +45,9 @@ type geminiPriceStep struct {
 }
 
 var geminiPriceTable = map[string][]geminiPriceStep{
+	"gemini-helium": {
+		{input: 1.50, output: 7.50, cacheRead: 0.075},
+	},
 	"gemini-4-neon": {
 		{input: 3.00, output: 15.00, cacheRead: 0.15},
 	},
