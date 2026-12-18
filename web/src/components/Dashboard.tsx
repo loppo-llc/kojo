@@ -10,7 +10,7 @@ import { TransferSkipsNotice } from "./agent/TransferSkipsNotice";
 import { usePushNotifications } from "../hooks/usePushNotifications";
 import { useCollapsedSet } from "../hooks/useCollapsedSet";
 import { errMsg } from "../lib/utils";
-import { supportsAutoEffort, supportsEffort } from "../lib/toolModels";
+import { supportsEffort } from "../lib/toolModels";
 import { useT } from "../lib/i18n";
 import { useSafety } from "../lib/safety";
 import { Header } from "./ui/Header";
@@ -861,11 +861,7 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
                                 {supportsEffort(agent.tool) && (
                                   <Chip
                                     className="shrink-0"
-                                    title={t("dash.configuredEffort", { level: agent.effort || t("field.effortCliDefault") }) + (
-                                      supportsAutoEffort(agent.tool) && agent.autoEffort !== false
-                                        ? ` — ${t("settings.autoEffortDesc")}`
-                                        : ""
-                                    )}
+                                    title={t("dash.configuredEffort", { level: agent.effort || t("field.effortCliDefault") })}
                                   >
                                     {agent.effort || t("dash.effortDefault")}
                                   </Chip>

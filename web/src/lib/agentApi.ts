@@ -169,10 +169,6 @@ export interface AgentInfo {
   // injection is enabled — the common case, so the server omits the
   // field entirely rather than sending an empty array on most agents.
   disabledInjections?: string[];
-  // autoEffort gates the per-turn dynamic effort classifier. Absent =
-  // enabled (the feature is opt-out); the configured effort acts as the
-  // ceiling/fallback while enabled. claude / grok tools only.
-  autoEffort?: boolean;
   // codexApps gates the codex CLI "apps" feature (ChatGPT connectors).
   // Absent = per-tool default: on for codex, off for custom-codex.
   // codex / custom-codex tools only.
@@ -335,7 +331,6 @@ export interface AgentUpdateParams extends Partial<AgentConfig> {
   responseLanguage?: string;
   tts?: TTSConfig | null;
   disabledInjections?: string[];
-  autoEffort?: boolean;
   codexApps?: boolean;
   // gemini only; 0 resets to the default (65536).
   maxOutputTokens?: number;

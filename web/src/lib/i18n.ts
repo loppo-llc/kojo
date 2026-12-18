@@ -655,11 +655,6 @@ const messages = {
   },
 
   // ── AgentSettings: Model & Tools ──
-  "settings.autoEffort": { ja: "自動 Effort", en: "Auto Effort" },
-  "settings.autoEffortDesc": {
-    ja: "タスクの難易度に応じて毎ターンの effort を自動で選ぶ。Effort 設定は上限 / フォールバックになる。",
-    en: "Pick per-turn effort automatically based on task difficulty; the Effort setting becomes the ceiling/fallback.",
-  },
   "settings.maxOutputTokens": { ja: "最大出力トークン", en: "Max output tokens" },
   "field.toolGeminiCliHelp": {
     ja: "gemini-agy は Antigravity CLI (agy、gemini-cli の後継) を動かす。agy のインストールと、このホストのターミナルで一度 `agy` を起動して Google アカウントでサインインしておくことが必要。",
@@ -1630,8 +1625,8 @@ const messages = {
   // ── GlobalSettings sections ──
   "gs.apiKeys": { ja: "API キー", en: "API Keys" },
   "gs.apiKeysDesc": {
-    ja: "API キーの暗号化ストレージ。埋め込み・画像生成・音声入力・effort 判定に使う。",
-    en: "Encrypted storage for API keys. Used for embedding, image generation, voice input, and effort classification.",
+    ja: "API キーの暗号化ストレージ。埋め込み・画像生成・音声入力に使う。",
+    en: "Encrypted storage for API keys. Used for embedding, image generation, and voice input.",
   },
   "gs.configured": { ja: "設定済み", en: "Configured" },
   "gs.usingFallback": { ja: "フォールバックを使用中", en: "Using fallback" },
@@ -1645,11 +1640,6 @@ const messages = {
   },
   "gs.removeOpenaiKey": { ja: "OpenAI API キーを削除", en: "Remove OpenAI API key" },
   "gs.removeXaiKey": { ja: "xAI API キーを削除", en: "Remove xAI API key" },
-  "gs.removeTypesafeKey": { ja: "TypeSafe API キーを削除", en: "Remove TypeSafe API key" },
-  "gs.typesafeHelp": {
-    ja: "Jev によるターンごとの effort 自動判定 (未設定なら claude CLI で判定)",
-    en: "Per-turn auto effort classification with Jev (falls back to the claude CLI when unset)",
-  },
   "gs.save": { ja: "保存", en: "Save" },
   "gs.embeddingModel": { ja: "埋め込みモデル", en: "Embedding Model" },
   "gs.loadingModels": { ja: "モデルを読み込み中...", en: "Loading models..." },

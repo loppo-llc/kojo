@@ -1798,3 +1798,12 @@ func (b *ClaudeBackend) SessionInTurn(agentID string) bool {
 	defer sess.mu.Unlock()
 	return sess.state == sessInTurn
 }
+
+// headRunes returns the first n runes of s.
+func headRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}

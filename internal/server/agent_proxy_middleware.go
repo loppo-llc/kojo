@@ -154,7 +154,7 @@ func (s *Server) remoteAgentProxyMiddleware(next http.Handler) http.Handler {
 		//
 		//   HUB-LOCAL-SAFE — pure hub-DB row fields, editable even when
 		//   the holder is offline/unknown: name, publicProfile(+Override),
-		//   effort, autoEffort, disabledInjections,
+		//   effort, disabledInjections,
 		//   silentStart/silentEnd, notifyDuringSilent.
 		//
 		//   HOLDER-ONLY — everything that mutates holder disk or the

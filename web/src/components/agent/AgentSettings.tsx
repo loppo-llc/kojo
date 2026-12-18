@@ -16,7 +16,7 @@ import { useT } from "../../lib/i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { SlackMigrationNotice, useSlackMigration } from "./SlackMigrationNotice";
-import { modelsForTool, supportsAutoEffort, supportsEffort, type EffortLevel } from "../../lib/toolModels";
+import { modelsForTool, supportsEffort, type EffortLevel } from "../../lib/toolModels";
 import { useCustomModels } from "./fields/useCustomModels";
 import { PersonaField } from "./fields/PersonaField";
 import { ToolPicker } from "./fields/ToolPicker";
@@ -149,9 +149,6 @@ export function AgentSettings() {
   const [publicProfileOverride, setPublicProfileOverride] = useState(false);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState<EffortLevel | "">("");
-  // Per-turn dynamic effort classifier. Absent on the server = enabled
-  // (opt-out feature); the Effort selector becomes the ceiling/fallback.
-  const [autoEffort, setAutoEffort] = useState(true);
   // Explicit codexApps choice; null = follow the per-tool default.
   const [codexAppsOverride, setCodexAppsOverride] = useState<boolean | null>(null);
   // gemini maxOutputTokens; 0 = server default.
@@ -382,7 +379,6 @@ export function AgentSettings() {
     setPublicProfileOverride(a.publicProfileOverride ?? false);
     setModel(a.model);
     setEffort((a.effort || "") as EffortLevel | "");
-    setAutoEffort(a.autoEffort ?? true);
     setCodexAppsOverride(a.codexApps ?? null);
     setMaxOutputTokens(a.maxOutputTokens ?? 0);
     setResponseLanguage(a.responseLanguage ?? "");
@@ -740,7 +736,6 @@ export function AgentSettings() {
           publicProfileOverride,
           model,
           effort,
-          autoEffort,
           codexApps:
             codexAppsOverride !== null && codexAppsOverride !== agent?.codexApps
               ? codexAppsOverride
@@ -1328,7 +1323,6 @@ export function AgentSettings() {
       publicProfileOverride !== (agent.publicProfileOverride ?? false) ||
       model.trim() !== agent.model ||
       (supportsEffort(tool) && effort !== ((agent.effort || "") as EffortLevel | "")) ||
-      autoEffort !== (agent.autoEffort ?? true) ||
       (isCodexCLITool(tool) && codexAppsOverride !== (agent.codexApps ?? null)) ||
       (supportsMaxOutputTokens(tool) && maxOutputTokens !== (agent.maxOutputTokens ?? 0)) ||
       tool.trim() !== agent.tool ||
@@ -1783,15 +1777,6 @@ export function AgentSettings() {
             )}
 
             <EffortPicker tool={tool} effort={effort} setEffort={setEffort} model={model} />
-
-            {supportsAutoEffort(tool) && (
-              <ToggleRow
-                checked={autoEffort}
-                onChange={setAutoEffort}
-                title={t("settings.autoEffort")}
-                desc={t("settings.autoEffortDesc")}
-              />
-            )}
 
             {supportsMaxOutputTokens(tool) && (
               <Field label={t("settings.maxOutputTokens")} help={t("settings.maxOutputTokensDesc")}>
