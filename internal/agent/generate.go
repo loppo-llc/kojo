@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -28,64 +27,6 @@ func runCLIGenerate(toolName string, args []string, workDir string, prompt strin
 		return "", fmt.Errorf("%s: %w", toolName, err)
 	}
 	return stripCodeFence(string(output)), nil
-}
-
-// runCLIGenerateTimeout is runCLIGenerate with a caller-chosen timeout and
-// parent context. Used by callers on the interactive-chat critical path
-// (effort classification) that cannot afford the default 120s ceiling and
-// must die with the turn's context.
-func runCLIGenerateTimeout(parent context.Context, toolName string, args []string, workDir string, prompt string, timeout time.Duration) (string, error) {
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, toolName, args...)
-	if workDir != "" {
-		cmd.Dir = workDir
-	}
-	cmd.Stdin = strings.NewReader(prompt)
-	output, err := cmd.Output()
-	if err != nil {
-		// exec reports a deadline kill as an opaque "signal: killed";
-		// join in the context error so callers can errors.Is a timeout
-		// apart from a genuine CLI failure — without losing the
-		// *exec.ExitError (stderr / exit status) for errors.As.
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", fmt.Errorf("%s: %w", toolName, errors.Join(ctxErr, err))
-		}
-		return "", fmt.Errorf("%s: %w", toolName, err)
-	}
-	return stripCodeFence(string(output)), nil
-}
-
-// effortClassifierModel pins the per-turn effort classifier to the
-// cheapest / fastest claude tier the codebase knows about ("haiku",
-// mirrored in web/src/lib/toolModels.ts). Classification is a one-word
-// answer fired on every interactive turn, so latency and cost dominate.
-const effortClassifierModel = "haiku"
-
-// effortClassifierTimeout is a dedicated deadline for the effort
-// classifier — it runs concurrently with prepareChat, so much of it is
-// hidden, but a turn whose prepareChat finishes early still waits on
-// the classifier, so this IS a user-visible latency ceiling on slow
-// turns; the caller falls back to a heuristic on expiry. 8s proved too
-// tight in practice (the haiku one-word call regularly got killed
-// mid-flight), so 15s trades a rarer, slightly longer worst case for
-// far fewer wasted classifier runs.
-const effortClassifierTimeout = 15 * time.Second
-
-// runClaudeEffortClassifier executes the one-shot effort-classification
-// prompt via claude CLI pinned to effortClassifierModel at low effort,
-// no tools. There is no retry on the default model: the caller has a
-// cheap heuristic fallback, so a second (slower) CLI invocation on the
-// chat critical path is never worth it.
-func runClaudeEffortClassifier(ctx context.Context, prompt string) (string, error) {
-	return runCLIGenerateTimeout(ctx, "claude", []string{
-		"-p",
-		"--setting-sources", "user",
-		"--system-prompt", effortClassifierSystemPrompt,
-		"--tools", "",
-		"--model", effortClassifierModel,
-		"--effort", "low",
-	}, "", prompt, effortClassifierTimeout)
 }
 
 // runClaude executes a prompt via claude CLI (stdin) and returns the output.

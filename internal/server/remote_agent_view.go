@@ -47,7 +47,7 @@ var hubOwnedAgentKeys = []string{
 	"privileged", "ownerDeputy",
 	"lastTransferSkips", "lastTransferSkipsGeneration",
 	// hub-local-safe fields (pending offline overrides)
-	"name", "publicProfile", "publicProfileOverride", "effort", "autoEffort",
+	"name", "publicProfile", "publicProfileOverride", "effort",
 	"disabledInjections", "silentStart", "silentEnd", "notifyDuringSilent",
 }
 

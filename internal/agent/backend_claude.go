@@ -870,7 +870,7 @@ func (b *ClaudeBackend) Chat(ctx context.Context, agent *Agent, userMessage stri
 
 // claudeProcessEnv is appended to the Claude CLI processes that run agent
 // turns (one-shot Chat in this file and the persistent claudeSession).
-// runCLIGenerate callers (effort classifier, generate) are prompt-only
+// runCLIGenerate callers (generate) are prompt-only
 // and never reach the conditions below, so they are left alone. The 1M /
 // autocompact settings are explained at the Chat call site.
 //

@@ -1849,9 +1849,6 @@ func (m *Manager) Update(id string, cfg AgentUpdateConfig) (updated *Agent, retE
 		// Validated upstream (validateUpdateConfigPure).
 		a.DisabledInjections = normalizeDisabledInjections(*cfg.DisabledInjections)
 	}
-	if cfg.AutoEffort != nil {
-		a.AutoEffort = cfg.AutoEffort
-	}
 	if cfg.CodexApps != nil {
 		a.CodexApps = cfg.CodexApps
 	}
@@ -2298,95 +2295,6 @@ func (m *Manager) prepareChat(ctx context.Context, agentID, query string, indexN
 	}, nil
 }
 
-// turnEffort is the result of the concurrent per-turn effort resolution.
-type turnEffort struct {
-	effort  string
-	source  string
-	elapsed time.Duration
-}
-
-// resolveTurnEffortAsync kicks off per-turn dynamic effort resolution
-// concurrently with prepareChat so the classifier's latency hides behind
-// the (also LLM/IO-bound) prepare work. Returns nil when the agent is
-// unknown — the subsequent prepareChat will produce the real error. The
-// goroutine writes exactly one result into a buffered channel, so an
-// abandoned channel (prepareChat failed) never leaks the goroutine; ctx
-// is the chat context, so aborting the turn kills the classifier CLI.
-func (m *Manager) resolveTurnEffortAsync(ctx context.Context, agentID, userMessage string, systemTurn bool) <-chan turnEffort {
-	m.mu.Lock()
-	a, ok := m.agents[agentID]
-	var snap Agent
-	if ok {
-		snap = *a
-	}
-	m.mu.Unlock()
-	if !ok {
-		return nil
-	}
-	ch := make(chan turnEffort, 1)
-	go func() {
-		start := time.Now()
-		var jevKey string
-		// The key only matters for the LLM path; skip the read for
-		// system turns / disabled agents / other tools.
-		if !systemTurn && snap.IsAutoEffortEnabled() && toolSupportsAutoEffort(snap.Tool) {
-			jevKey, _ = LoadTypeSafeAPIKey(m.creds) // "" → claude CLI classifier
-		}
-		eff, src := resolveTurnEffort(ctx, &snap, userMessage, systemTurn, jevKey, m.logger)
-		ch <- turnEffort{effort: eff, source: src, elapsed: time.Since(start)}
-	}()
-	return ch
-}
-
-// applyTurnEffort joins the concurrent effort resolution and stamps the
-// result onto the per-turn agent copy the backend will be launched with.
-// Never blocks a turn on failure: resolveTurnEffort always returns a
-// usable value (worst case the static Effort).
-func (m *Manager) applyTurnEffort(agentID string, prep *chatPrep, ch <-chan turnEffort) {
-	if ch == nil {
-		return
-	}
-	res := <-ch
-	if res.source == "static" {
-		return // nothing changed; keep logs quiet on the common opt-out path
-	}
-	// Re-check against the FRESH per-turn copy from prepareChat: a PATCH
-	// that landed between the pre-prepare snapshot and now (opt-out,
-	// tool/model/effort change) must win over a classification computed
-	// against the stale settings.
-	if !prep.agentCopy.IsAutoEffortEnabled() ||
-		!toolSupportsAutoEffort(prep.agentCopy.Tool) {
-		return
-	}
-	// Recover the raw verdict: the classifier paths encode it as
-	// "jev:<tier>" / "llm:<tier>" (their res.effort was mapped against
-	// the pre-prepare snapshot); the rule/heuristic paths emit the tier
-	// directly in res.effort.
-	tier := res.effort
-	if t, ok := strings.CutPrefix(res.source, "jev:"); ok {
-		tier = t
-	} else if t, ok := strings.CutPrefix(res.source, "llm:"); ok {
-		tier = t
-	}
-	switch tier {
-	case "low", "medium", "high":
-	default:
-		// Not a classifier tier — keep the fresh static Effort.
-		return
-	}
-	// Re-map the tier against the FRESH static Effort/Model so a
-	// concurrent effort/model PATCH keeps its ceiling and clamp.
-	final := mapTierToEffort(&prep.agentCopy, tier)
-	m.logger.Info("auto effort",
-		"agent", agentID,
-		"tier", tier,
-		"effort", final,
-		"static", prep.agentCopy.Effort,
-		"source", res.source,
-		"elapsed_ms", res.elapsed.Milliseconds())
-	prep.agentCopy.Effort = final
-}
-
 // Chat sends a message to an agent and returns a channel of streaming events.
 // The role parameter controls how the input message is stored in the transcript
 // ("user" for interactive chat, "system" for cron-triggered messages).
@@ -2424,15 +2332,10 @@ func (m *Manager) Chat(ctx context.Context, agentID string, userMessage string, 
 		}
 	}()
 
-	// Start dynamic-effort resolution before prepareChat so the
-	// classifier runs concurrently with the (slow) prepare work.
-	effortCh := m.resolveTurnEffortAsync(ctx, agentID, userMessage, role == "system")
-
 	prep, err := m.prepareChat(ctx, agentID, userMessage, true, false, prepareChatOptions{mainSession: true})
 	if err != nil {
 		return nil, err
 	}
-	m.applyTurnEffort(agentID, prep, effortCh)
 
 	// Check if agent is busy, editing, being reset, or switching
 	m.busyMu.Lock()
@@ -2815,17 +2718,12 @@ func (m *Manager) chatOneShot(ctx context.Context, agentID string, userMessage s
 		}
 	}
 
-	// Concurrent dynamic-effort resolution, same as Chat. One-shot
-	// callers (Slack/Discord) are always human-driven → systemTurn=false.
-	effortCh := m.resolveTurnEffortAsync(ctx, agentID, userMessage, false)
-
 	prep, err := m.prepareChat(ctx, agentID, userMessage, false, false, prepareChatOptions{
 		disableKojoAttachmentInstructions: opts.DisableKojoAttachmentInstructions,
 	})
 	if err != nil {
 		return nil, err
 	}
-	m.applyTurnEffort(agentID, prep, effortCh)
 	if prep.agyAttachmentOptOut {
 		opts.SystemPromptExtra = strings.TrimSpace(agyAttachmentOptOutPrompt(agentID) + "\n\n" + opts.SystemPromptExtra)
 	}
@@ -5175,10 +5073,6 @@ func copyAgent(a *Agent) *Agent {
 	if a.DeviceSwitchEnabled != nil {
 		v := *a.DeviceSwitchEnabled
 		cp.DeviceSwitchEnabled = &v
-	}
-	if a.AutoEffort != nil {
-		v := *a.AutoEffort
-		cp.AutoEffort = &v
 	}
 	if a.CodexApps != nil {
 		v := *a.CodexApps

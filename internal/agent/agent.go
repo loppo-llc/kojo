@@ -631,14 +631,6 @@ type Agent struct {
 	// toggling injections changes the agent's capability surface.
 	DisabledInjections []string `json:"disabledInjections,omitempty"`
 
-	// AutoEffort gates the per-turn dynamic effort classifier (see
-	// resolveTurnEffort). Nil = enabled — the feature is opt-OUT so
-	// existing agents pick it up without a migration. When enabled,
-	// the configured Effort acts as the ceiling/fallback rather than
-	// the fixed per-turn value. Persisted inside agents.settings_json
-	// like every other per-agent setting — no schema migration.
-	AutoEffort *bool `json:"autoEffort,omitempty"`
-
 	// HolderPeerStatus mirrors peer_registry.status for HolderPeer at
 	// list/read time so the UI can grey out chat (and surface an
 	// "offline" banner) without a second round-trip to /api/v1/peers.
@@ -717,16 +709,6 @@ func (a *Agent) IsCodexAppsEnabled() bool {
 		return *a.CodexApps
 	}
 	return NormalizeToolName(a.Tool) == ToolCodex
-}
-
-// IsAutoEffortEnabled reports whether the per-turn dynamic effort
-// classifier is enabled for this agent. Nil pointer = default true
-// (opt-out feature) so agents predating the field participate.
-func (a *Agent) IsAutoEffortEnabled() bool {
-	if a == nil || a.AutoEffort == nil {
-		return true
-	}
-	return *a.AutoEffort
 }
 
 // ResumeIdleDuration returns the configured idle window for keeping an
@@ -884,11 +866,6 @@ type AgentUpdateConfig struct {
 	// (enforced at the HTTP handler). Keys validated via
 	// ValidateDisabledInjections.
 	DisabledInjections *[]string `json:"disabledInjections"`
-	// AutoEffort toggles the per-turn dynamic effort classifier. nil =
-	// "not provided; leave as-is"; explicit true/false overwrites.
-	// Plain self-PATCHable field (like deviceSwitchEnabled) — not
-	// owner-only.
-	AutoEffort *bool `json:"autoEffort"`
 	// CodexApps toggles the codex CLI "apps" feature (ChatGPT
 	// connectors) for codex / custom-codex. nil = "not provided; leave
 	// as-is"; explicit true/false overwrites. Holder-only: it changes
@@ -1123,7 +1100,6 @@ func newAgent(cfg AgentConfig) (*Agent, error) {
 		SilentStart:          silentStart,
 		SilentEnd:            silentEnd,
 		NotifyDuringSilent:   notifyDuringSilent,
-		AutoEffort:           new(bool), // new agents: auto effort off; nil (legacy) = on
 		CronMessage:          cronMessage,
 		// DeviceSwitchEnabled stays nil here when the caller didn't
 		// provide one — IsDeviceSwitchEnabled() returns true for nil

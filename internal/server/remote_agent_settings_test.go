@@ -55,7 +55,7 @@ func TestRemoteAgentPatchHubLocalWhenHolderOffline(t *testing.T) {
 	srv := newRemoteAgentPatchServer(t, "ag_off", store.PeerStatusOffline)
 
 	w := patchRemoteAgent(srv, "ag_off",
-		`{"name":"new-name","publicProfile":"notes here","autoEffort":true,"disabledInjections":["status"]}`,
+		`{"name":"new-name","publicProfile":"notes here","effort":"high","disabledInjections":["status"]}`,
 		auth.Principal{Role: auth.RoleOwner})
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", w.Code, w.Body.String())

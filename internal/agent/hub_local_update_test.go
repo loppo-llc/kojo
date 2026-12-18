@@ -72,11 +72,9 @@ func TestUpdateRemoteHubRow(t *testing.T) {
 
 	name := "remote-name"
 	notes := "remote notes"
-	auto := true
 	a, err := m.UpdateRemoteHubRow("ag_rr", AgentUpdateConfig{
 		Name:          &name,
 		PublicProfile: &notes,
-		AutoEffort:    &auto,
 	}, "")
 	if err != nil {
 		t.Fatalf("UpdateRemoteHubRow: %v", err)
@@ -91,9 +89,6 @@ func TestUpdateRemoteHubRow(t *testing.T) {
 	}
 	if got.Name != name || got.PublicProfile != notes {
 		t.Fatalf("stored agent = name %q profile %q", got.Name, got.PublicProfile)
-	}
-	if got.AutoEffort == nil || !*got.AutoEffort {
-		t.Fatalf("stored autoEffort = %v", got.AutoEffort)
 	}
 
 	// Holder-only field → refused.
@@ -317,7 +312,7 @@ func TestReapplyHubLocalOverridesIgnoresPending(t *testing.T) {
 func TestHubLocalOnlyClassification(t *testing.T) {
 	s := "x"
 	b := true
-	if !(&AgentUpdateConfig{Name: &s, Effort: &s, AutoEffort: &b}).HubLocalOnly() {
+	if !(&AgentUpdateConfig{Name: &s, Effort: &s, NotifyDuringSilent: &b}).HubLocalOnly() {
 		t.Fatal("hub-safe cfg classified holder-only")
 	}
 	holderOnly := []AgentUpdateConfig{

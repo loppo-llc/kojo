@@ -190,16 +190,10 @@ describe("Dashboard agent effort", () => {
     expect(screen.queryByText("gpt-6-astra")).not.toBeInTheDocument();
   });
 
-  it.each(["claude", "grok"])("explains the configured ceiling/fallback for automatic %s effort", async (tool) => {
+  it.each(["claude", "grok"])("shows configured effort for %s", async (tool) => {
     setAgent({ tool, model: tool === "claude" ? "opus" : "grok-4.6", effort: "high" });
     renderDashboard();
-    expect(await screen.findByTitle(/Configured effort: high — Pick per-turn effort automatically/)).toHaveTextContent("high");
-  });
-
-  it("does not describe fixed effort as automatic", async () => {
-    setAgent({ tool: "claude", model: "opus", effort: "max", autoEffort: false });
-    renderDashboard();
-    expect(await screen.findByTitle("Configured effort: max")).toHaveTextContent("max");
+    expect(await screen.findByTitle("Configured effort: high")).toHaveTextContent("high");
   });
 
   it.each(["custom-claude", "custom-codex", "custom-bare"])("does not show unused effort for %s", async (tool) => {
