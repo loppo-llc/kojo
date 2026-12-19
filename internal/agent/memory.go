@@ -784,7 +784,9 @@ func buildSystemPrompt(a *Agent, logger *slog.Logger, apiBase string, groups []*
 	// Background sessions: only the claude backend keeps thread (keyed)
 	// sessions lingering for run_in_background tasks.
 	showBgSessions := apiBase != "" && NormalizeToolName(a.Tool) == ToolClaude
-	if showCreds || showGroupDM || showTodo || showBgSessions {
+	// Hatch: only an owner-deputy may create agents, so only it is told how.
+	showHatch := hasTools && apiBase != "" && a.OwnerDeputy
+	if showCreds || showGroupDM || showTodo || showBgSessions || showHatch {
 		sb.WriteString("\n## kojo Guides\n\n")
 		sb.WriteString(fmt.Sprintf("Detailed how-to docs are on disk — Read them only when you actually need the capability. Placeholder values used inside the guides: `{AGENT_ID}` = `%s`, `{DATA_DIR}` = `%s`", a.ID, dir))
 		if apiBase != "" {
@@ -799,6 +801,9 @@ func buildSystemPrompt(a *Agent, logger *slog.Logger, apiBase string, groups []*
 		}
 		if showBgSessions {
 			sb.WriteString(fmt.Sprintf("- Background tasks in threads (run_in_background keeps running after your reply; list/stop them): read %s\n", filepath.Join(guideDir, "background-sessions.md")))
+		}
+		if showHatch {
+			sb.WriteString(fmt.Sprintf("- Hatching new agents (you are an owner-deputy: create a 〇〇モン agent from a role, with persona and sprite): read %s\n", filepath.Join(guideDir, "hatch.md")))
 		}
 		if showCreds {
 			sb.WriteString(fmt.Sprintf("- Credentials: you have stored credentials (encrypted, API-only); usage: read %s\n", filepath.Join(guideDir, "credentials.md")))

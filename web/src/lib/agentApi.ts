@@ -51,6 +51,45 @@ export interface GeneratedAvatar {
   warning?: string;
 }
 
+// HatchIdentity is the generated Digimon-style identity from
+// /api/v1/agents/hatch-preview. spriteMotif / spriteDetail are English and
+// only feed the sprite prompt; nothing here is persisted except via persona.
+export interface HatchIdentity {
+  name: string;
+  nameOrigin: string;
+  motif: string;
+  essence: string;
+  stance: string[];
+  temperament: string[];
+  tone: string;
+  role: string;
+  spriteMotif: string;
+  spriteDetail: string;
+}
+
+export interface HatchPreview {
+  name: string;
+  persona: string;
+  identity: HatchIdentity;
+  avatar?: GeneratedAvatar;
+}
+
+// HatchRequest creates an agent from a role. With persona (+ name) it uses
+// the reviewed draft as-is; with only a role the server generates
+// everything in one call.
+export interface HatchRequest extends Omit<AgentConfig, "name" | "persona" | "mission"> {
+  role: string;
+  name?: string;
+  persona?: string;
+  hint?: string;
+  provider?: AvatarProvider;
+  motif?: string;
+  spriteMotif?: string;
+  spriteDetail?: string;
+  avatarPath?: string;
+  skipAvatar?: boolean;
+}
+
 // TransferSkip is one session file the §3.7 device-switch transfer
 // left behind (see AgentInfo.lastTransferSkips).
 export interface TransferSkip {
@@ -995,6 +1034,20 @@ export const agentApi = {
       provider,
       allowFallback,
     }),
+
+  hatchPreview: (req: { role: string; name?: string; hint?: string; provider?: AvatarProvider; skipAvatar?: boolean }) =>
+    post<HatchPreview>("/api/v1/agents/hatch-preview", req),
+
+  hatchSprite: (req: {
+    name: string;
+    motif: string;
+    spriteDetail?: string;
+    provider?: AvatarProvider;
+    previousPath?: string;
+  }) => post<GeneratedAvatar>("/api/v1/agents/hatch-sprite", req),
+
+  hatch: (req: HatchRequest) =>
+    post<{ agent: AgentInfo; warnings?: string[] | null }>("/api/v1/agents/hatch", req),
 
   previewAvatarUrl: (path: string) =>
     appendTokenQuery(`/api/v1/agents/preview-avatar?path=${encodeURIComponent(path)}`),

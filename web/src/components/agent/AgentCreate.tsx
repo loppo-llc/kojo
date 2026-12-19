@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { agentApi } from "../../lib/agentApi";
+import { agentApi, type HatchIdentity } from "../../lib/agentApi";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { api, type ServerInfo } from "../../lib/api";
 import { modelsForTool, supportsEffort, type EffortLevel } from "../../lib/toolModels";
@@ -33,9 +33,9 @@ import {
   type PersonaTemplate,
 } from "../../lib/personaTemplates";
 
-type GenPhase = "idle" | "persona" | "name" | "avatar" | "all-name" | "all-avatar";
+type GenPhase = "idle" | "persona" | "name" | "avatar" | "all-name" | "all-avatar" | "hatch";
 
-type CreateMode = "task" | "persona";
+type CreateMode = "task" | "persona" | "hatch";
 
 export function AgentCreate() {
   const t = useT();
@@ -51,6 +51,13 @@ export function AgentCreate() {
   // The AI-derived persona for tone=auto; editable by the user.
   const [autoPersona, setAutoPersona] = useState("");
   const [customTemplates, setCustomTemplates] = useState<PersonaTemplate[]>([]);
+  // ── Hatch mode state ──
+  const [hatchRole, setHatchRole] = useState("");
+  const [hatchHint, setHatchHint] = useState("");
+  // Set once a preview was generated; the persona below is then editable
+  // and the reviewed draft is what /hatch creates.
+  const [hatchIdentity, setHatchIdentity] = useState<HatchIdentity | null>(null);
+  const [hatchPersona, setHatchPersona] = useState("");
   const [model, setModel] = useState("sonnet");
   const [effort, setEffort] = useState<EffortLevel | "">("");
   const [tool, setTool] = useState("claude");
@@ -320,6 +327,78 @@ export function AgentCreate() {
     setGenPhase("idle");
   };
 
+  // Replaces the current preview with a freshly generated temp avatar.
+  const adoptGeneratedAvatar = (path: string, warning?: string) => {
+    revokePreview();
+    updateAvatarTempPath(path);
+    setAvatarPreviewUrl(agentApi.previewAvatarUrl(path));
+    setAvatarFile(null);
+    setAvatarWarning(warning ?? "");
+  };
+
+  const handleHatchPreview = async () => {
+    if (!hatchRole.trim()) {
+      setError(t("create.hatchRoleRequired"));
+      return;
+    }
+    setGenPhase("hatch");
+    setError("");
+    try {
+      const result = await agentApi.hatchPreview({
+        role: hatchRole.trim(),
+        // A previous preview's name is the generator's pick, not the
+        // user's: regenerating means "おまかせ" again.
+        name: hatchIdentity ? undefined : name.trim() || undefined,
+        hint: hatchHint.trim() || undefined,
+        provider: avatarProviders.providerForRequest,
+      });
+      if (!mountedRef.current) {
+        if (result.avatar?.avatarPath) {
+          void agentApi.discardAvatarPreview(result.avatar.avatarPath).catch(() => {});
+        }
+        return;
+      }
+      setName(result.name);
+      setHatchIdentity(result.identity);
+      setHatchPersona(result.persona);
+      if (result.avatar?.avatarPath) {
+        if (avatarTempPathRef.current) {
+          void agentApi.discardAvatarPreview(avatarTempPathRef.current).catch(() => {});
+        }
+        adoptGeneratedAvatar(result.avatar.avatarPath, result.avatar.warning);
+      }
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setGenPhase("idle");
+    }
+  };
+
+  const handleRegenSprite = async () => {
+    if (!hatchIdentity || !name.trim()) return;
+    setGenPhase("avatar");
+    setError("");
+    try {
+      const result = await agentApi.hatchSprite({
+        name: name.trim(),
+        motif: hatchIdentity.spriteMotif || hatchIdentity.motif,
+        spriteDetail: hatchIdentity.spriteDetail || undefined,
+        provider: avatarProviders.providerForRequest,
+        previousPath: avatarTempPath || undefined,
+      });
+      if (!mountedRef.current) {
+        void agentApi.discardAvatarPreview(result.avatarPath).catch(() => {});
+        return;
+      }
+      adoptGeneratedAvatar(result.avatarPath, result.warning);
+    } catch (err) {
+      // The server keeps previousPath on failure; keep showing it.
+      setError(errMsg(err));
+    } finally {
+      setGenPhase("idle");
+    }
+  };
+
   const handleAvatarClick = () => {
     if (isGenerating) return;
     fileRef.current?.click();
@@ -341,7 +420,72 @@ export function AgentCreate() {
     e.target.value = "";
   };
 
+  const baseConfig = () => ({
+    model,
+    effort: supportsEffort(tool) && effort ? effort : undefined,
+    tool,
+    customBaseURL: usesCustomURL ? customBaseURL : undefined,
+    customApiKey: usesCustomURL && customAPIKey.trim() ? customAPIKey.trim() : undefined,
+    thinkingMode: tool === "custom-bare" && thinkingMode ? thinkingMode : undefined,
+    workDir: workDir.trim() || undefined,
+    cronExpr: cronExprDirty ? cronExpr : undefined,
+    timeoutMinutes,
+    resumeIdleMinutes: resumeIdleMinutes || undefined,
+    backgroundMaxMinutes: backgroundMaxMinutes || undefined,
+    silentStart: silentStart || undefined,
+    silentEnd: silentEnd || undefined,
+    cronMessage: cronMessage.trim() || undefined,
+  });
+
+  const handleHatchCreate = async () => {
+    if (!hatchRole.trim()) {
+      setError(t("create.hatchRoleRequired"));
+      return;
+    }
+    const draftPersona = hatchIdentity ? hatchPersona.trim() : "";
+    if (draftPersona && !name.trim()) {
+      setError(t("settings.nameRequired"));
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const sentPath = avatarTempPath;
+      const res = await agentApi.hatch({
+        ...baseConfig(),
+        role: hatchRole.trim(),
+        hint: hatchHint.trim() || undefined,
+        name: name.trim() || undefined,
+        persona: draftPersona || undefined,
+        motif: draftPersona ? hatchIdentity?.motif : undefined,
+        spriteMotif: draftPersona ? hatchIdentity?.spriteMotif : undefined,
+        spriteDetail: draftPersona ? hatchIdentity?.spriteDetail : undefined,
+        avatarPath: sentPath || undefined,
+        // A manually chosen file is uploaded below instead.
+        skipAvatar: !!avatarFile,
+        provider: avatarProviders.providerForRequest,
+      });
+      // The server consumes (or discards) the submitted preview.
+      if (sentPath) updateAvatarTempPath("");
+      if (avatarFile) {
+        try {
+          await agentApi.uploadAvatar(res.agent.id, avatarFile);
+        } catch {
+          // Agent exists already — navigate anyway.
+        }
+      }
+      navigate(`/agents/${res.agent.id}`, { replace: true });
+    } catch (err) {
+      setError(errMsg(err));
+      setLoading(false);
+    }
+  };
+
   const handleCreate = async () => {
+    if (mode === "hatch") {
+      await handleHatchCreate();
+      return;
+    }
     if (!name.trim()) {
       setError(t("settings.nameRequired"));
       return;
@@ -363,20 +507,7 @@ export function AgentCreate() {
         name: name.trim(),
         persona: effectivePersona.trim(),
         mission: mode === "task" ? mission.trim() : undefined,
-        model,
-        effort: supportsEffort(tool) && effort ? effort : undefined,
-        tool,
-        customBaseURL: usesCustomURL ? customBaseURL : undefined,
-        customApiKey: usesCustomURL && customAPIKey.trim() ? customAPIKey.trim() : undefined,
-        thinkingMode: tool === "custom-bare" && thinkingMode ? thinkingMode : undefined,
-        workDir: workDir.trim() || undefined,
-        cronExpr: cronExprDirty ? cronExpr : undefined,
-        timeoutMinutes,
-        resumeIdleMinutes: resumeIdleMinutes || undefined,
-        backgroundMaxMinutes: backgroundMaxMinutes || undefined,
-        silentStart: silentStart || undefined,
-        silentEnd: silentEnd || undefined,
-        cronMessage: cronMessage.trim() || undefined,
+        ...baseConfig(),
       });
 
       // Upload avatar (best-effort — agent is already created)
@@ -399,7 +530,9 @@ export function AgentCreate() {
   };
 
   const genStatusText =
-    genPhase === "persona"
+    genPhase === "hatch"
+      ? t("create.hatching")
+      : genPhase === "persona"
       ? t("create.generatingPersona")
       : genPhase === "all-name" || genPhase === "name"
         ? t("create.generatingName")
@@ -417,7 +550,7 @@ export function AgentCreate() {
           <div className="space-y-5">
             {/* Mode switch: task-first (default) vs classic persona-first */}
             <div className="flex rounded-lg border border-hairline bg-raised p-0.5" role="tablist">
-              {(["task", "persona"] as const).map((m) => (
+              {(["task", "persona", "hatch"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -428,12 +561,62 @@ export function AgentCreate() {
                     mode === m ? "bg-app text-ink" : "text-ink-faint hover:text-ink"
                   }`}
                 >
-                  {m === "task" ? t("create.tabTask") : t("create.tabPersona")}
+                  {m === "task" ? t("create.tabTask") : m === "persona" ? t("create.tabPersona") : t("create.tabHatch")}
                 </button>
               ))}
             </div>
 
-            {mode === "task" ? (
+            {mode === "hatch" ? (
+              <>
+                <Field label={t("create.hatchRoleLabel")} help={t("create.hatchRoleHelp")}>
+                  <Textarea
+                    value={hatchRole}
+                    onChange={(e) => setHatchRole(e.target.value)}
+                    placeholder={t("create.hatchRolePlaceholder")}
+                    rows={4}
+                  />
+                </Field>
+                <div className="flex gap-2">
+                  <Input
+                    aria-label={t("create.hatchHintPlaceholder")}
+                    value={hatchHint}
+                    onChange={(e) => setHatchHint(e.target.value)}
+                    placeholder={t("create.hatchHintPlaceholder")}
+                    className="flex-1"
+                  />
+                  <Button
+                    onClick={handleHatchPreview}
+                    disabled={isGenerating || loading || !hatchRole.trim() || !avatarProviders.loaded}
+                    className="flex shrink-0 items-center gap-1"
+                  >
+                    {genPhase === "hatch" ? (
+                      <span className="animate-spin">↻</span>
+                    ) : (
+                      <>✨ {hatchIdentity ? t("create.hatchPreviewAgain") : t("create.hatchPreview")}</>
+                    )}
+                  </Button>
+                </div>
+                {genPhase === "hatch" && (
+                  <div className="text-[12px] text-ink-faint">{t("create.hatching")}</div>
+                )}
+                {hatchIdentity ? (
+                  <Field label={t("create.hatchPersonaLabel")} help={t("create.hatchPersonaHelp")}>
+                    <Textarea
+                      value={hatchPersona}
+                      onChange={(e) => setHatchPersona(e.target.value)}
+                      rows={10}
+                    />
+                  </Field>
+                ) : (
+                  <div className="text-[12px] text-ink-faint">{t("create.hatchDirectHelp")}</div>
+                )}
+                {hatchIdentity?.motif && (
+                  <div className="text-[12px] text-ink-faint">
+                    {t("create.hatchMotif", { motif: hatchIdentity.motif })}
+                  </div>
+                )}
+              </>
+            ) : mode === "task" ? (
               <>
                 <Field label={t("create.taskLabel")} help={t("create.taskHelp")}>
                   <Textarea
@@ -521,7 +704,9 @@ export function AgentCreate() {
                   type="button"
                   onClick={handleAvatarClick}
                   disabled={isGenerating}
-                  className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border border-hairline bg-raised transition-colors hover:border-ink-faint disabled:cursor-not-allowed disabled:opacity-60"
+                  className={`flex h-24 w-24 items-center justify-center overflow-hidden border border-hairline bg-raised transition-colors hover:border-ink-faint disabled:cursor-not-allowed disabled:opacity-60 ${
+                    mode === "hatch" ? "rounded-xl bg-white" : "rounded-full"
+                  }`}
                   title={t("create.uploadAvatarTitle")}
                 >
                   {avatarPreviewUrl ? (
@@ -529,6 +714,7 @@ export function AgentCreate() {
                       src={avatarPreviewUrl}
                       alt={t("create.avatarAlt")}
                       className="h-full w-full object-cover"
+                      style={mode === "hatch" ? { imageRendering: "pixelated" } : undefined}
                     />
                   ) : (
                     <svg
@@ -550,8 +736,11 @@ export function AgentCreate() {
                 {avatarPreviewUrl && (
                   <button
                     type="button"
-                    onClick={() => handleGenerateAvatar()}
-                    disabled={isGenerating || !genMaterial || !name.trim() || !avatarProviders.loaded}
+                    onClick={() => (mode === "hatch" ? handleRegenSprite() : handleGenerateAvatar())}
+                    disabled={
+                      isGenerating || !name.trim() || !avatarProviders.loaded ||
+                      (mode === "hatch" ? !hatchIdentity : !genMaterial)
+                    }
                     className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border border-hairline bg-raised text-xs transition-colors hover:bg-hover disabled:opacity-40"
                     title={t("create.regenAvatarTitle")}
                   >
