@@ -467,16 +467,17 @@ export function AgentCreate() {
       });
       // The server consumes (or discards) the submitted preview.
       if (sentPath) updateAvatarTempPath("");
+      const warnings = [...(res.warnings ?? [])];
       if (avatarFile) {
         try {
           await agentApi.uploadAvatar(res.agent.id, avatarFile);
-        } catch {
-          // Agent exists already — navigate anyway.
+        } catch (err) {
+          warnings.push(`avatar upload: ${errMsg(err)}`);
         }
       }
-      if (res.warnings?.length) {
+      if (warnings.length) {
         // The agent exists; the thumbnail can be retried from settings.
-        alert(t("create.hatchWarnings", { warnings: res.warnings.join("\n") }));
+        alert(t("create.hatchWarnings", { warnings: warnings.join("\n") }));
       }
       navigate(`/agents/${res.agent.id}`, { replace: true });
     } catch (err) {
