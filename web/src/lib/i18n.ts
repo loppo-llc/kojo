@@ -1405,6 +1405,10 @@ const messages = {
     en: "Creating without a preview generates everything on the spot",
   },
   "create.hatchCreate": { ja: "孵化させる", en: "Hatch" },
+  "create.hatchDraftStale": {
+    ja: "プレビュー後に役割かヒントが変わった。もう一度プレビューするか、元に戻して。",
+    en: "The role or hint changed after the preview. Preview again or revert the change.",
+  },
   "create.hatchWarnings": {
     ja: "孵化はしたけど、サムネイルで問題があった (設定画面から作り直せる):\n{warnings}",
     en: "Hatched, but the thumbnail had a problem (you can redo it from settings):\n{warnings}",

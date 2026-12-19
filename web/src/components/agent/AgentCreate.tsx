@@ -58,6 +58,12 @@ export function AgentCreate() {
   // and the reviewed draft is what /hatch creates.
   const [hatchIdentity, setHatchIdentity] = useState<HatchIdentity | null>(null);
   const [hatchPersona, setHatchPersona] = useState("");
+  // Role + hint the current draft was generated from; editing either
+  // makes the draft stale (its persona/motif describe the old role).
+  const [hatchDraftSource, setHatchDraftSource] = useState("");
+  // True once the user typed a name: previews keep it instead of letting
+  // the generator pick ("おまかせ" is an empty name field).
+  const [nameFixed, setNameFixed] = useState(false);
   const [model, setModel] = useState("sonnet");
   const [effort, setEffort] = useState<EffortLevel | "">("");
   const [tool, setTool] = useState("claude");
@@ -336,6 +342,9 @@ export function AgentCreate() {
     setAvatarWarning(warning ?? "");
   };
 
+  const hatchSourceKey = `${hatchRole.trim()}\u0000${hatchHint.trim()}`;
+  const hatchDraftStale = !!hatchIdentity && hatchDraftSource !== hatchSourceKey;
+
   const handleHatchPreview = async () => {
     if (!hatchRole.trim()) {
       setError(t("create.hatchRoleRequired"));
@@ -346,9 +355,7 @@ export function AgentCreate() {
     try {
       const result = await agentApi.hatchPreview({
         role: hatchRole.trim(),
-        // A previous preview's name is the generator's pick, not the
-        // user's: regenerating means "おまかせ" again.
-        name: hatchIdentity ? undefined : name.trim() || undefined,
+        name: nameFixed ? name.trim() || undefined : undefined,
         hint: hatchHint.trim() || undefined,
         provider: avatarProviders.providerForRequest,
       });
@@ -361,6 +368,7 @@ export function AgentCreate() {
       setName(result.name);
       setHatchIdentity(result.identity);
       setHatchPersona(result.persona);
+      setHatchDraftSource(hatchSourceKey);
       if (result.avatar?.avatarPath) {
         if (avatarTempPathRef.current) {
           void agentApi.discardAvatarPreview(avatarTempPathRef.current).catch(() => {});
@@ -440,6 +448,10 @@ export function AgentCreate() {
   const handleHatchCreate = async () => {
     if (!hatchRole.trim()) {
       setError(t("create.hatchRoleRequired"));
+      return;
+    }
+    if (hatchDraftStale) {
+      setError(t("create.hatchDraftStale"));
       return;
     }
     const draftPersona = hatchIdentity ? hatchPersona.trim() : "";
@@ -604,6 +616,7 @@ export function AgentCreate() {
                 {genPhase === "hatch" && (
                   <div className="text-[12px] text-ink-faint">{t("create.hatching")}</div>
                 )}
+                {hatchDraftStale && <Banner tone="warn">{t("create.hatchDraftStale")}</Banner>}
                 {hatchIdentity ? (
                   <Field label={t("create.hatchPersonaLabel")} help={t("create.hatchPersonaHelp")}>
                     <Textarea
@@ -767,7 +780,10 @@ export function AgentCreate() {
                   <div className="flex gap-2">
                     <Input
                       value={name}
-                      onChange={(e) => setName(e.target.value)}
+                      onChange={(e) => {
+                        setName(e.target.value);
+                        setNameFixed(e.target.value.trim() !== "");
+                      }}
                       placeholder={mode === "hatch" ? t("create.hatchNamePlaceholder") : t("dash.name")}
                       className="flex-1"
                     />
