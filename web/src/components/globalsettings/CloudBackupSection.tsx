@@ -47,9 +47,9 @@ export function CloudBackupSection({ setError, flashSuccess }: Props) {
   const [s3Region, setS3Region] = useState("");
   const [dailyHourLocal, setDailyHourLocal] = useState(4);
   const [includeProviderTranscripts, setIncludeProviderTranscripts] = useState(true);
-  const [keepDaily, setKeepDaily] = useState(14);
-  const [keepWeekly, setKeepWeekly] = useState(8);
-  const [keepMonthly, setKeepMonthly] = useState(12);
+  const [keepDaily, setKeepDaily] = useState(7);
+  const [keepWeekly, setKeepWeekly] = useState(0);
+  const [keepMonthly, setKeepMonthly] = useState(0);
   const [s3AccessKeyId, setS3AccessKeyId] = useState("");
   const [s3SecretAccessKey, setS3SecretAccessKey] = useState("");
   const [resticPassword, setResticPassword] = useState("");
@@ -122,9 +122,9 @@ export function CloudBackupSection({ setError, flashSuccess }: Props) {
         s3Region: s3Region.trim(),
         dailyHourLocal,
         includeProviderTranscripts,
-        keepDaily: Number.isFinite(keepDaily) ? keepDaily : 14,
-        keepWeekly: Number.isFinite(keepWeekly) ? keepWeekly : 8,
-        keepMonthly: Number.isFinite(keepMonthly) ? keepMonthly : 12,
+        keepDaily: Number.isFinite(keepDaily) ? keepDaily : 7,
+        keepWeekly: Number.isFinite(keepWeekly) ? keepWeekly : 0,
+        keepMonthly: Number.isFinite(keepMonthly) ? keepMonthly : 0,
       };
       if (s3AccessKeyId.trim() !== "") {
         payload.s3AccessKeyId = s3AccessKeyId.trim();

@@ -1486,6 +1486,44 @@ const messages = {
   "create.createAgent": { ja: "エージェントを作成", en: "Create agent" },
   "create.tabTask": { ja: "タスクから作る", en: "From a task" },
   "create.tabPersona": { ja: "人格から作る", en: "From a persona" },
+  "create.tabHatch": { ja: "デジモンとして孵化", en: "Hatch a monster" },
+  "create.hatchRoleLabel": { ja: "役割", en: "Role" },
+  "create.hatchRolePlaceholder": {
+    ja: "このエージェントの役割。例: kojo の PR を見張って、レビューの抜けや CI の失敗を拾う",
+    en: "What this agent is for. e.g. Watch kojo PRs and catch missed reviews or CI failures",
+  },
+  "create.hatchRoleHelp": {
+    ja: "役割から生物や物体のモチーフを考え、名前・由来・本質・在り方・気質・口調とドット絵のサムネイルを生成する。役割は MEMORY.md に誕生記録と一緒に残る",
+    en: "A creature/object motif is derived from the role, then the name, origin, essence, stance, temperament, tone and a pixel-art sprite are generated. The role is kept in MEMORY.md with a birth record",
+  },
+  "create.hatchHintPlaceholder": {
+    ja: "追加の要望 (任意)。例: 静かな性格、モチーフは海の生き物",
+    en: "Extra wishes (optional). e.g. quiet, sea-creature motif",
+  },
+  "create.hatchNamePlaceholder": { ja: "おまかせ (〇〇モン)", en: "Leave blank to auto-name" },
+  "create.hatchPreview": { ja: "孵化プレビュー", en: "Preview hatch" },
+  "create.hatchPreviewAgain": { ja: "生成し直す", en: "Regenerate" },
+  "create.hatching": { ja: "孵化中… (画像込みで数分かかることがある)", en: "Hatching… (may take a few minutes with the sprite)" },
+  "create.hatchPersonaLabel": { ja: "生成されたプロフィール (編集可)", en: "Generated profile (editable)" },
+  "create.hatchPersonaHelp": {
+    ja: "名前を変えたら、見出しと名前の由来も合わせて直しておくと本人が混乱しない",
+    en: "If you rename it, update the heading and name origin too",
+  },
+  "create.hatchMotif": { ja: "モチーフ: {motif}", en: "Motif: {motif}" },
+  "create.hatchRoleRequired": { ja: "役割を入力して", en: "Enter a role first" },
+  "create.hatchDirectHelp": {
+    ja: "プレビューせずに作成すると、その場で全部生成してから作成する",
+    en: "Creating without a preview generates everything on the spot",
+  },
+  "create.hatchCreate": { ja: "孵化させる", en: "Hatch" },
+  "create.hatchDraftStale": {
+    ja: "プレビュー後に役割かヒントが変わった。もう一度プレビューするか、元に戻して。",
+    en: "The role or hint changed after the preview. Preview again or revert the change.",
+  },
+  "create.hatchWarnings": {
+    ja: "孵化はしたけど、サムネイルで問題があった (設定画面から作り直せる):\n{warnings}",
+    en: "Hatched, but the thumbnail had a problem (you can redo it from settings):\n{warnings}",
+  },
   "create.taskLabel": { ja: "タスク", en: "Task" },
   "create.taskPlaceholder": {
     ja: "このエージェントに任せたいタスクを書く。例: 毎朝 CI の結果を確認して、落ちていたら原因を調べて報告する",
