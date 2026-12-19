@@ -19,6 +19,16 @@ func (m *Manager) IsBusy(agentID string) bool {
 	return ok
 }
 
+// IsBusyWithUserTurn reports whether the main chat is running a turn a person
+// started, or a background turn continuing one — not a cron job or an
+// automated notification.
+func (m *Manager) IsBusyWithUserTurn(agentID string) bool {
+	m.busyMu.Lock()
+	defer m.busyMu.Unlock()
+	entry, ok := m.busy[agentID]
+	return ok && (entry.source == BusySourceUser || entry.source == BusySourceBackground)
+}
+
 // IsBusyForStatus returns true only when the agent is busy with a user
 // chat, cron job, or a background turn continuing its own work — automated
 // notifications (group DM replies etc.) are excluded so that members don't

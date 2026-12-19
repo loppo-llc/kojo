@@ -114,6 +114,8 @@ type Server struct {
 	extensionChats extensionChatSessions
 	// extensionEvents holds the connected ext-chat/events streams.
 	extensionEvents extensionEventHub
+	// threadSpawns rate-limits agent-initiated thread spawns.
+	threadSpawns threadSpawnLimiter
 	// extensionChatBackend replaces externalChat behind the extension
 	// chat routes. Tests set it; it is nil in a running daemon.
 	extensionChatBackend extensionChatBackend
@@ -917,6 +919,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("POST /api/v1/agents/{id}/ext-chat/handoff-ack", s.handleExtensionChatHandoffAck)
 	mux.HandleFunc("GET /api/v1/agents/{id}/model-switch", s.handleGetAgentModelSwitch)
 	mux.HandleFunc("POST /api/v1/agents/{id}/model-switch", s.handleAgentModelSwitch)
+	mux.HandleFunc("POST /api/v1/agents/{id}/thread-spawn", s.handleAgentThreadSpawn)
 	mux.HandleFunc("GET /api/v1/agents/{id}/ext-chat/events", s.handleExtensionChatEvents)
 	// UI languages contributed by extensions. Separate from
 	// /api/v1/extensions because they are a property of the browser

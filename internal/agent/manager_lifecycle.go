@@ -773,6 +773,7 @@ func (m *Manager) ActivateAgentRuntime(agentID string) {
 	SyncDeviceSwitchSkillForTool(agentID, a.Tool, a.IsDeviceSwitchEnabled(), m.logger)
 	SyncModelSwitchSkillForTool(agentID, a.Tool, m.logger)
 	SyncTTSSpeakSkillForTool(agentID, a.Tool, m.logger)
+	SyncThreadSpawnSkillForTool(agentID, a.Tool, m.logger)
 }
 
 // arrivalNotified deduplicates NotifyDeviceSwitchArrival across
