@@ -192,3 +192,24 @@ func TestModelSwitchRoute_SelfOnly(t *testing.T) {
 		t.Error("DELETE allowed")
 	}
 }
+
+// Hatch endpoints create agents (or spend provider quota for one being
+// created): the Owner's deputies reach them, plain / privileged agents and
+// peers do not, and none of the names is mistaken for an agent ID.
+func TestAllowNonOwner_HatchRoutes(t *testing.T) {
+	privP := Principal{Role: RolePrivAgent, AgentID: "ag_p"}
+	peerP := Principal{Role: RolePeer, PeerID: "dev1"}
+	for _, path := range []string{"/api/v1/agents/hatch", "/api/v1/agents/hatch-preview", "/api/v1/agents/hatch-sprite"} {
+		if !AllowNonOwner(deputyP, http.MethodPost, path) {
+			t.Errorf("deputy denied %s", path)
+		}
+		for _, p := range []Principal{plainP, privP, peerP} {
+			if AllowNonOwner(p, http.MethodPost, path) {
+				t.Errorf("%+v admitted to %s", p, path)
+			}
+		}
+		if _, _, ok := SplitAgentIDPath(path); ok {
+			t.Errorf("%s parsed as an agent-ID path", path)
+		}
+	}
+}

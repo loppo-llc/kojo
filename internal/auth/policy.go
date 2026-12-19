@@ -274,7 +274,10 @@ func AllowNonOwner(p Principal, method, path string) bool {
 		case "/api/v1/agents/generate-persona",
 			"/api/v1/agents/generate-name",
 			"/api/v1/agents/generate-avatar",
-			"/api/v1/agents/preview-avatar":
+			"/api/v1/agents/preview-avatar",
+			"/api/v1/agents/hatch",
+			"/api/v1/agents/hatch-preview",
+			"/api/v1/agents/hatch-sprite":
 			return false
 		}
 		if strings.HasPrefix(path, "/api/v1/agents/") {
@@ -601,7 +604,7 @@ func SplitAgentIDPath(path string) (id, sub string, ok bool) {
 		return "", "", false
 	}
 	rest := path[len(prefix):]
-	if rest == "" || rest == "directory" || rest == "generate-persona" || rest == "generate-name" || rest == "generate-avatar" || rest == "preview-avatar" || rest == "cron-paused" {
+	if rest == "" || rest == "directory" || rest == "generate-persona" || rest == "generate-name" || rest == "generate-avatar" || rest == "preview-avatar" || rest == "hatch" || rest == "hatch-preview" || rest == "hatch-sprite" || rest == "cron-paused" {
 		return "", "", false
 	}
 	slash := strings.Index(rest, "/")
