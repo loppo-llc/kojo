@@ -17,7 +17,7 @@ func TestSyncGuides_WritesAllGuideFiles(t *testing.T) {
 
 	SyncGuides(testLogger())
 
-	want := []string{"groupdm.md", "todos.md", "credentials.md", "memory-conventions.md", "attachments.md", "background-sessions.md"}
+	want := []string{"groupdm.md", "todos.md", "credentials.md", "memory-conventions.md", "attachments.md", "background-sessions.md", "hatch.md"}
 	for _, name := range want {
 		p := filepath.Join(GuideDir(), name)
 		body, err := os.ReadFile(p)
@@ -216,5 +216,23 @@ func TestBuildSystemPrompt_BackgroundSessionsGuide(t *testing.T) {
 	}
 	if p := buildSystemPrompt(claude, testLogger(), "", nil, false); strings.Contains(p, want) {
 		t.Errorf("prompt without API base must not point at background-sessions guide")
+	}
+}
+
+// TestBuildSystemPrompt_HatchGuide: only an owner-deputy (the only
+// non-Owner principal allowed to create agents) is pointed at hatch.md.
+func TestBuildSystemPrompt_HatchGuide(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	apiBase := "http://127.0.0.1:8080"
+	want := filepath.Join(GuideDir(), "hatch.md")
+
+	deputy := &Agent{ID: "ag_d", Tool: ToolClaude, OwnerDeputy: true}
+	if p := buildSystemPrompt(deputy, testLogger(), apiBase, nil, false); !strings.Contains(p, want) {
+		t.Errorf("deputy prompt missing hatch guide pointer")
+	}
+	plain := &Agent{ID: "ag_p", Tool: ToolClaude, Privileged: true}
+	if p := buildSystemPrompt(plain, testLogger(), apiBase, nil, false); strings.Contains(p, want) {
+		t.Errorf("non-deputy prompt must not point at hatch guide")
 	}
 }
