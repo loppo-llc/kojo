@@ -145,7 +145,7 @@ kojo --restore-cloud-backup --target-dir /path/to/empty-dir
 kojo --restore-cloud-backup [--snapshot <id|latest>] [--s3-region <region>]
 ```
 
-Restores pass `--no-lock` so read-only S3 keys can be used for recovery and drills; `--include` (repeatable) narrows `--target-dir` drills to specific paths.
+Restores pass `--no-lock` so read-only S3 keys can be used for recovery and drills; `--include` (repeatable) narrows `--target-dir` drills to specific paths. See [docs/cloud-backup.md](docs/cloud-backup.md) for the full backup scope, off-site credential checklist, and clean-machine recovery steps.
 
 ### External agents
 

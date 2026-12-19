@@ -145,7 +145,7 @@ kojo --restore-cloud-backup --target-dir /path/to/empty-dir
 kojo --restore-cloud-backup [--snapshot <id|latest>] [--s3-region <region>]
 ```
 
-復元時は `--no-lock` を付与するため読み取り専用 S3 鍵でも復元・訓練できます。`--target-dir` 実行時は `--include`（複数指定可）で部分復元検証にも対応します。
+復元時は `--no-lock` を付与するため読み取り専用 S3 鍵でも復元・訓練できます。`--target-dir` 実行時は `--include`（複数指定可）で部分復元検証にも対応します。バックアップ対象・事前退避項目・新マシンでの完全復旧手順の詳細は [docs/cloud-backup.ja.md](docs/cloud-backup.ja.md) を参照してください。
 
 ### 外部エージェント
 

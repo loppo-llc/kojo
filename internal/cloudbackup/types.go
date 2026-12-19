@@ -19,9 +19,9 @@ const (
 	// ScheduleMinuteLocal is the fixed minute past the hour (:15).
 	ScheduleMinuteLocal = 15
 
-	DefaultKeepDaily   = 14
-	DefaultKeepWeekly  = 8
-	DefaultKeepMonthly = 12
+	DefaultKeepDaily   = 7
+	DefaultKeepWeekly  = 0
+	DefaultKeepMonthly = 0
 
 	// SnapshotTag tags all snapshots created by kojo cloudbackup so
 	// grouping and retention apply cleanly even as staging paths vary.
