@@ -269,3 +269,21 @@ func TestHatchSprite_RegenerationFailureKeepsPrevious(t *testing.T) {
 		t.Fatalf("previous preview removed: %v", err)
 	}
 }
+
+func TestHatch_FailureBeforeCreateKeepsPreview(t *testing.T) {
+	srv := newHatchTestServer(t)
+	prev := generateHatchIdentity
+	generateHatchIdentity = func(agent.HatchRequest) (*agent.HatchIdentity, error) {
+		return nil, errors.New("llm down")
+	}
+	t.Cleanup(func() { generateHatchIdentity = prev })
+	avatar := writeTestPNG(t)
+	body := `{"role":"見張り","avatarPath":"` + avatar + `"}`
+	w := hatchPost(srv, srv.handleHatch, "/api/v1/agents/hatch", body, auth.Principal{Role: auth.RoleOwner})
+	if w.Code == http.StatusOK {
+		t.Fatalf("identity failure returned 200: %s", w.Body.String())
+	}
+	if _, err := os.Stat(avatar); err != nil {
+		t.Fatalf("preview removed on pre-create failure: %v", err)
+	}
+}

@@ -200,10 +200,11 @@ func (s *Server) handleHatchSprite(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleHatch creates the agent. With a reviewed draft (persona + name,
-// optionally avatarPath) it skips generation; with only a role it runs the
-// whole pipeline in one call, which is the path agents (owner-deputies)
-// use over the API.
+// handleHatch creates the agent. With a reviewed draft (persona + name)
+// it skips identity generation; the sprite is still generated unless
+// avatarPath or skipAvatar is given. With only a role it runs the whole
+// pipeline in one call, which is the path agents (owner-deputies) use
+// over the API.
 func (s *Server) handleHatch(w http.ResponseWriter, r *http.Request) {
 	if !requireCanCreateAgent(w, r) {
 		return
@@ -222,8 +223,9 @@ func (s *Server) handleHatch(w http.ResponseWriter, r *http.Request) {
 	if !readCappedJSON(w, r, hatchRequestCap, "request body too large", "invalid request body", &req) {
 		return
 	}
-	// The request owns a supplied preview from here on: whatever the
-	// outcome, the temp dir is consumed or discarded.
+	// A supplied preview stays the caller's until the agent exists: a
+	// failure before Create leaves it in place so the UI can retry with
+	// the same path (it discards previews itself on unmount/regenerate).
 	var avatarAbs string
 	if req.AvatarPath != "" {
 		abs, err := agent.ValidateTempAvatarPath(req.AvatarPath)
@@ -232,8 +234,8 @@ func (s *Server) handleHatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		avatarAbs = abs
-		defer cleanupTempAvatar(avatarAbs)
 	}
+	submittedAvatar := avatarAbs
 	hreq := agent.HatchRequest{Role: req.Role, Name: req.Name, Hint: req.Hint}
 	if err := hreq.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -302,6 +304,9 @@ func (s *Server) handleHatch(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
+	}
+	if submittedAvatar != "" {
+		defer cleanupTempAvatar(submittedAvatar)
 	}
 	s.reconcileLocalAgentLifecycle(r.Context(), a.ID)
 

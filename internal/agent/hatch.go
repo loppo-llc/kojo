@@ -281,14 +281,12 @@ func GenerateHatchSprite(ctx context.Context, creds *CredentialStore, requestedP
 		return "", provider, err
 	}
 	pixPath, perr := pixelateAvatarFile(path, hatchSpritePixels())
-	if perr != nil {
-		// The provider image is still a usable avatar; keep it.
-		if logger != nil {
-			logger.Warn("hatch: pixelate sprite failed; keeping original", "err", perr)
-		}
-		return path, provider, nil
-	}
+	// PNG/JPEG/WebP all decode, so a failure here means a corrupt image
+	// or a disk error — not something to save as a finished sprite.
 	removeTempAvatarDir(path)
+	if perr != nil {
+		return "", provider, fmt.Errorf("pixelate sprite: %w", perr)
+	}
 	return pixPath, provider, nil
 }
 

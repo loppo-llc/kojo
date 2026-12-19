@@ -474,6 +474,10 @@ export function AgentCreate() {
           // Agent exists already — navigate anyway.
         }
       }
+      if (res.warnings?.length) {
+        // The agent exists; the thumbnail can be retried from settings.
+        alert(t("create.hatchWarnings", { warnings: res.warnings.join("\n") }));
+      }
       navigate(`/agents/${res.agent.id}`, { replace: true });
     } catch (err) {
       setError(errMsg(err));
@@ -763,9 +767,10 @@ export function AgentCreate() {
                     <Input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder={t("dash.name")}
+                      placeholder={mode === "hatch" ? t("create.hatchNamePlaceholder") : t("dash.name")}
                       className="flex-1"
                     />
+                    {mode !== "hatch" && (
                     <Button
                       onClick={() => handleGenerateName()}
                       disabled={isGenerating || !genMaterial}
@@ -778,17 +783,21 @@ export function AgentCreate() {
                         "✨"
                       )}
                     </Button>
+                    )}
                   </div>
                 </Field>
+                {mode !== "hatch" && (
                 <Input
                   aria-label={t("create.genHintAria")}
                   value={genPrompt}
                   onChange={(e) => setGenPrompt(e.target.value)}
                   placeholder={t("create.genHintPlaceholder")}
                 />
+                )}
               </div>
             </div>
 
+            {mode !== "hatch" && (
             <Field label={t("create.avatarPromptLabel")} help={t("create.avatarPromptHelp")}>
               <Textarea
                 value={avatarPrompt}
@@ -797,6 +806,7 @@ export function AgentCreate() {
                 rows={3}
               />
             </Field>
+            )}
 
             {avatarProviders.error ? (
               <Banner tone="warn">{t("create.avatarProviderStatusError")}</Banner>
@@ -822,7 +832,8 @@ export function AgentCreate() {
 
             {avatarWarning && <Banner tone="warn">{t("create.avatarFallback", { error: avatarWarning })}</Banner>}
 
-            {/* Generate All / Avatar only */}
+            {/* Generate All / Avatar only (the hatch tab has its own preview) */}
+            {mode !== "hatch" && (
             <div className="flex gap-2">
               <Button
                 onClick={handleGenerateAll}
@@ -854,6 +865,7 @@ export function AgentCreate() {
                 )}
               </Button>
             </div>
+            )}
           </div>
         </SectionCard>
 
@@ -994,12 +1006,14 @@ export function AgentCreate() {
             variant="primary"
             onClick={handleCreate}
             disabled={
-              loading || !name.trim() ||
+              loading || (mode === "hatch" ? !hatchRole.trim() : !name.trim()) ||
               (needsCustomURL && (customModelsStatus === "idle" || customModelsStatus === "loading"))
             }
             className="w-full py-3"
           >
-            {loading ? t("dash.creating") : t("create.createAgent")}
+            {loading
+              ? mode === "hatch" ? t("create.hatching") : t("dash.creating")
+              : mode === "hatch" ? t("create.hatchCreate") : t("create.createAgent")}
           </Button>
         </div>
       </main>
