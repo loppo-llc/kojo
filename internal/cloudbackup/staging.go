@@ -244,6 +244,12 @@ func StageDatabases(ctx context.Context, opts StageOptions) (StageResult, error)
 			}
 		}
 
+		if job.originKind == "configdir" && job.originRelPath == "kojo.db" {
+			if err := pruneExcludedBlobRefs(ctx, dstPath); err != nil {
+				return res, fmt.Errorf("cloudbackup: prune excluded blob_refs in %s: %w", job.originRelPath, err)
+			}
+		}
+
 		if err := os.Chmod(dstPath, 0o600); err != nil {
 			return res, fmt.Errorf("cloudbackup: chmod %s: %w", job.stageRelPath, err)
 		}
@@ -355,6 +361,105 @@ func vacuumIntoDB(ctx context.Context, db *sql.DB, dstPath string) error {
 	escaped := strings.ReplaceAll(dstPath, "'", "''")
 	_, err := db.ExecContext(ctx, "VACUUM INTO '"+escaped+"'")
 	return err
+}
+
+// isExcludedBlobRefURI reports whether a blob_refs URI refers to a cache/temp
+// tree excluded from cloud backup snapshots by BuildExcludePatterns:
+//   - kojo://global/agents/<agentID>/attach/... (attachment cache)
+//   - kojo://local/agents/<agentID>/temp/...
+//   - kojo://local/agents/<agentID>/index/...
+func isExcludedBlobRefURI(uri string) bool {
+	if rest, ok := strings.CutPrefix(uri, "kojo://global/agents/"); ok {
+		if slash := strings.IndexByte(rest, '/'); slash > 0 {
+			return strings.HasPrefix(rest[slash+1:], "attach/")
+		}
+		return false
+	}
+	if rest, ok := strings.CutPrefix(uri, "kojo://local/agents/"); ok {
+		if slash := strings.IndexByte(rest, '/'); slash > 0 {
+			tail := rest[slash+1:]
+			return strings.HasPrefix(tail, "temp/") || strings.HasPrefix(tail, "index/")
+		}
+		return false
+	}
+	return false
+}
+
+// pruneExcludedBlobRefs deletes blob_refs rows for backup-excluded cache/temp
+// blobs from the staged kojo.db copy (never the live DB) so a restored
+// snapshot has no dangling blob_refs rows without on-disk bodies.
+func pruneExcludedBlobRefs(ctx context.Context, dbPath string) error {
+	db, err := sql.Open("sqlite", sqliteFileDSN(dbPath))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+
+	var tableName string
+	err = db.QueryRowContext(ctx,
+		`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'blob_refs'`,
+	).Scan(&tableName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	rows, err := db.QueryContext(ctx, `SELECT uri FROM blob_refs WHERE scope IN ('global', 'local')`)
+	if err != nil {
+		return err
+	}
+	var toDelete []string
+	for rows.Next() {
+		var uri string
+		if err := rows.Scan(&uri); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if isExcludedBlobRefURI(uri) {
+			toDelete = append(toDelete, uri)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(toDelete) == 0 {
+		return nil
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `DELETE FROM blob_refs WHERE uri = ?`)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	for _, uri := range toDelete {
+		if _, err := stmt.ExecContext(ctx, uri); err != nil {
+			_ = stmt.Close()
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if err := stmt.Close(); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, `VACUUM`); err != nil {
+		return err
+	}
+	return nil
 }
 
 func sha256File(path string) (string, int64, error) {

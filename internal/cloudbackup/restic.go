@@ -95,9 +95,9 @@ func BuildBackupPaths(configDir, homeDir, stageDir string, includeProviderTransc
 }
 
 // BuildExcludePatterns builds the restic --exclude arguments.
-// Raw SQLite files (.db / -wal / -shm), caches, temp dirs, virtualenvs, and
-// runtime sockets are excluded; the active stageDir under <configdir>/run/ is
-// re-included via negative exclude patterns.
+// Raw SQLite files (.db / -wal / -shm), caches (including attachment blobs),
+// temp dirs, virtualenvs, and runtime sockets are excluded; the active
+// stageDir under <configdir>/run/ is re-included via negative exclude patterns.
 func BuildExcludePatterns(configDir, homeDir, stageDir string, includeProviderTranscripts bool) []string {
 	cfg := filepath.Clean(configDir)
 	patterns := []string{
@@ -117,6 +117,8 @@ func BuildExcludePatterns(configDir, homeDir, stageDir string, includeProviderTr
 		filepath.Join(cfg, "tts-cache", "**"),
 		filepath.Join(cfg, "snapshots"),
 		filepath.Join(cfg, "snapshots", "**"),
+		filepath.Join(cfg, "global", "agents", "*", "attach"),
+		filepath.Join(cfg, "global", "agents", "*", "attach", "**"),
 		filepath.Join(cfg, "agents", "*", "temp"),
 		filepath.Join(cfg, "agents", "*", "temp", "**"),
 		filepath.Join(cfg, "local", "agents", "*", "temp"),

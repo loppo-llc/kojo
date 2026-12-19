@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/loppo-llc/kojo/internal/blob"
 	"github.com/loppo-llc/kojo/internal/store"
 	"github.com/loppo-llc/kojo/internal/store/secretcrypto"
 )
@@ -83,7 +84,7 @@ func TestConfigAndSecretsRoundTrip(t *testing.T) {
 		t.Fatalf("Status: %v", err)
 	}
 	if view.Enabled || view.DailyHourLocal != 4 || !view.IncludeProviderTranscripts ||
-		view.KeepDaily != 14 || view.KeepWeekly != 8 || view.KeepMonthly != 12 {
+		view.KeepDaily != 7 || view.KeepWeekly != 0 || view.KeepMonthly != 0 {
 		t.Fatalf("unexpected defaults: %+v", view)
 	}
 	if view.S3AccessKeyIDConfigured || view.S3SecretAccessKeyConfigured || view.ResticPasswordConfigured {
@@ -625,6 +626,15 @@ func TestRealResticBackupAndRestoreRoundTrip(t *testing.T) {
 	mustWrite(filepath.Join(cfgDir, "agents", "ag_test", "workdir", "node_modules", "pkg.js"), "nm")
 	mustWrite(filepath.Join(home, ".gemini", "antigravity-cli", "brain", "conv1", ".system_generated", "tasks", "t1.log"), "task-log")
 
+	// Blobs via blob.Store: avatar (kept) vs attachment cache (excluded from backup & staged blob_refs).
+	bs := blob.New(cfgDir, blob.WithRefs(blob.NewStoreRefs(st, "test-peer")), blob.WithHomePeer("test-peer"))
+	if _, err := bs.Put(blob.ScopeGlobal, "agents/ag_test/avatar.png", strings.NewReader("avatar-bytes"), blob.PutOptions{}); err != nil {
+		t.Fatalf("put avatar blob: %v", err)
+	}
+	if _, err := bs.Put(blob.ScopeGlobal, "agents/ag_test/attach/msg_1/photo.png", strings.NewReader("attach-bytes"), blob.PutOptions{}); err != nil {
+		t.Fatalf("put attach blob: %v", err)
+	}
+
 	// Initialize local restic repository.
 	pw := "unit-test-restic-pass"
 	initCmd := exec.Command(resticBin, "init")
@@ -674,6 +684,7 @@ func TestRealResticBackupAndRestoreRoundTrip(t *testing.T) {
 		"kojo.db-wal",
 		"kojo.lock",
 		"tts-cache",
+		"/global/agents/ag_test/attach/msg_1/photo.png",
 		"/temp/scratch.txt",
 		"/venv/lib.py",
 		"node_modules",
@@ -683,6 +694,9 @@ func TestRealResticBackupAndRestoreRoundTrip(t *testing.T) {
 		if strings.Contains(lsText, forbidden) {
 			t.Fatalf("snapshot unexpectedly contains excluded entry %q:\n%s", forbidden, lsText)
 		}
+	}
+	if !strings.Contains(lsText, "/global/agents/ag_test/avatar.png") {
+		t.Fatalf("snapshot missing expected avatar blob:\n%s", lsText)
 	}
 
 	// 1) Isolated drill restore into --target-dir.
@@ -758,6 +772,149 @@ func TestRealResticBackupAndRestoreRoundTrip(t *testing.T) {
 	}
 	if v := querySingleText(t, filepath.Join(liveHome, ".codex", "state_5.sqlite"), "SELECT val FROM state"); v != "codex-row" {
 		t.Fatalf("live restored codex db = %q", v)
+	}
+
+	// Verify restored DB + filesystem consistency via blob.Scrubber:
+	// avatar.png is present and OK; excluded attachment cache has neither file nor blob_refs row.
+	liveStore, err := store.Open(ctx, store.Options{ConfigDir: liveCfg})
+	if err != nil {
+		t.Fatalf("open live restored store: %v", err)
+	}
+	defer liveStore.Close()
+	liveBlobs := blob.New(liveCfg, blob.WithRefs(blob.NewStoreRefs(liveStore, "test-peer")), blob.WithHomePeer("test-peer"))
+	scrubRes := blob.NewScrubber(liveStore, liveBlobs, nil, blob.ScrubberOpts{}).ScrubOnce(ctx)
+	if scrubRes.Total != 1 || scrubRes.OK != 1 || scrubRes.Missing != 0 || scrubRes.Mismatch != 0 || scrubRes.Errors != 0 {
+		t.Fatalf("unexpected scrub result after live restore: %+v", scrubRes)
+	}
+	if _, err := os.Stat(filepath.Join(liveCfg, "global", "agents", "ag_test", "attach", "msg_1", "photo.png")); !os.IsNotExist(err) {
+		t.Fatalf("attachment cache file should not be present after restore")
+	}
+}
+
+func TestStageDatabasesPrunesExcludedBlobRefs(t *testing.T) {
+	home := t.TempDir()
+	cfgDir := filepath.Join(home, ".config", "kojo-v1")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := openTestStore(t, cfgDir)
+	ctx := context.Background()
+
+	bs := blob.New(cfgDir, blob.WithRefs(blob.NewStoreRefs(st, "peer-a")), blob.WithHomePeer("peer-a"))
+	puts := []struct {
+		scope blob.Scope
+		path  string
+	}{
+		{blob.ScopeGlobal, "agents/ag_1/avatar.png"},
+		{blob.ScopeGlobal, "agents/ag_1/notes/attach/keep.txt"},
+		{blob.ScopeGlobal, "agents/ag_1/attach/msg_1/pic.png"},
+		{blob.ScopeLocal, "agents/ag_1/temp/scratch.bin"},
+		{blob.ScopeLocal, "agents/ag_1/index/fts.bin"},
+	}
+	for _, p := range puts {
+		if _, err := bs.Put(p.scope, p.path, strings.NewReader("data-"+p.path), blob.PutOptions{}); err != nil {
+			t.Fatalf("put %s/%s: %v", p.scope, p.path, err)
+		}
+	}
+
+	res, err := StageDatabases(ctx, StageOptions{
+		ConfigDir:                  cfgDir,
+		HomeDir:                    home,
+		Store:                      st,
+		IncludeProviderTranscripts: false,
+		KojoVersion:                "v0.test",
+		Now:                        time.Date(2026, 12, 20, 4, 15, 0, 0, time.UTC),
+	})
+	if res.Dir != "" {
+		defer os.RemoveAll(res.Dir)
+	}
+	if err != nil {
+		t.Fatalf("StageDatabases: %v", err)
+	}
+
+	// Live DB must remain untouched (all 5 rows intact).
+	liveRefs, err := st.ListBlobRefs(ctx, store.ListBlobRefsOptions{})
+	if err != nil {
+		t.Fatalf("live ListBlobRefs: %v", err)
+	}
+	if len(liveRefs) != 5 {
+		t.Fatalf("live blob_refs count = %d, want 5", len(liveRefs))
+	}
+
+	// Staged kojo.db must only keep the 2 non-excluded rows and match manifest hash/size.
+	stagedPath := filepath.Join(res.Dir, "kojo-db", "kojo.db")
+	if ic := querySingleText(t, stagedPath, "PRAGMA integrity_check;"); ic != "ok" {
+		t.Fatalf("staged kojo.db integrity_check = %q", ic)
+	}
+	db, err := sql.Open("sqlite", stagedPath)
+	if err != nil {
+		t.Fatalf("open staged kojo.db: %v", err)
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT uri FROM blob_refs ORDER BY uri ASC")
+	if err != nil {
+		t.Fatalf("query staged blob_refs: %v", err)
+	}
+	var gotURIs []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			t.Fatal(err)
+		}
+		gotURIs = append(gotURIs, u)
+	}
+	_ = rows.Close()
+	wantURIs := []string{
+		"kojo://global/agents/ag_1/avatar.png",
+		"kojo://global/agents/ag_1/notes/attach/keep.txt",
+	}
+	if len(gotURIs) != len(wantURIs) || gotURIs[0] != wantURIs[0] || gotURIs[1] != wantURIs[1] {
+		t.Fatalf("staged blob_refs = %v, want %v", gotURIs, wantURIs)
+	}
+
+	// Manifest checksum must reflect the post-prune staged file.
+	sum, size, err := sha256File(stagedPath)
+	if err != nil {
+		t.Fatalf("sha256 staged kojo.db: %v", err)
+	}
+	var foundEntry *StagedDBEntry
+	for i := range res.Manifest.Databases {
+		if res.Manifest.Databases[i].StageRelPath == "kojo-db/kojo.db" {
+			foundEntry = &res.Manifest.Databases[i]
+			break
+		}
+	}
+	if foundEntry == nil || foundEntry.SHA256 != sum || foundEntry.Size != size {
+		t.Fatalf("manifest entry mismatch after prune: entry=%+v actual=(%s, %d)", foundEntry, sum, size)
+	}
+}
+
+func TestExecResticForgetDefaultRetention(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test")
+	}
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "args.log")
+	script := filepath.Join(dir, "fake-restic.sh")
+	body := "#!/bin/sh\necho \"$*\" > \"" + logFile + "\"\nexit 0\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := DefaultConfig()
+	if err := (ExecResticRunner{}).Forget(context.Background(), script, "/tmp/r", "", Secrets{ResticPassword: "pw"}, "", cfg, false); err != nil {
+		t.Fatalf("Forget: %v", err)
+	}
+	raw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.TrimSpace(string(raw))
+	if !strings.Contains(got, "--keep-daily 7") {
+		t.Fatalf("expected --keep-daily 7 in forget args, got %q", got)
+	}
+	if strings.Contains(got, "--keep-weekly") || strings.Contains(got, "--keep-monthly") {
+		t.Fatalf("unexpected weekly/monthly flags for default retention: %q", got)
 	}
 }
 
