@@ -29,6 +29,7 @@ import (
 var (
 	generateHatchIdentity = agent.GenerateHatch
 	generateHatchSprite   = agent.GenerateHatchSprite
+	deriveSpriteMotif     = agent.DeriveSpriteMotif
 )
 
 const hatchRequestCap = 256 << 10
@@ -192,6 +193,128 @@ func (s *Server) handleHatchSprite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !writeAvatarJSONResponse(w, http.StatusOK, sprite) {
+		cleanupTempAvatar(sprite.AvatarPath)
+		return
+	}
+	if req.PreviousPath != "" {
+		cleanupTempAvatar(req.PreviousPath)
+	}
+}
+
+// handleAgentHatchSprite draws a hatch-style pixel-art sprite for an
+// existing agent. Agents that were not hatched have no recorded motif, so
+// an empty motif is derived from the agent's persona by one LLM call. The
+// result is a temp preview (adopt it with POST /avatar/generated, drop it
+// with DELETE /preview-avatar) unless apply is set, which saves it as the
+// agent's avatar in the same call — the path API callers (owner-deputies)
+// use. There is no initials fallback: a failure keeps the current avatar
+// and the caller's previous preview.
+//
+// Gate: the Owner or an owner-deputy, like the other hatch endpoints — the
+// agent itself (and a plain privileged agent) may still upload an avatar
+// but may not spend LLM / image-provider quota on one.
+func (s *Server) handleAgentHatchSprite(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if p.IsPeer() {
+		// The Hub proxies requests for agents held elsewhere; the holder
+		// would see a peer principal and spend its own provider quota.
+		writeError(w, http.StatusForbidden, "forbidden",
+			"sprite generation is not available for an agent held on another peer")
+		return
+	}
+	if !p.CanCreateAgent() {
+		writeError(w, http.StatusForbidden, "forbidden",
+			"sprite generation requires the Owner or an owner-deputy")
+		return
+	}
+	id := r.PathValue("id")
+	a, ok := s.agents.Get(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "agent not found: "+id)
+		return
+	}
+	var req struct {
+		Motif        string `json:"motif"`
+		SpriteDetail string `json:"spriteDetail"`
+		Hint         string `json:"hint"`
+		Provider     string `json:"provider"`
+		PreviousPath string `json:"previousPath"`
+		Apply        bool   `json:"apply"`
+	}
+	if !readCappedJSON(w, r, 16<<10, "request body too large", "invalid request body", &req) {
+		return
+	}
+	if !validHatchProvider(req.Provider) {
+		writeError(w, http.StatusBadRequest, "bad_request", "provider must be gemini or openai")
+		return
+	}
+	if req.PreviousPath != "" {
+		if _, err := agent.ValidateTempAvatarPath(req.PreviousPath); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+	}
+	motif := strings.TrimSpace(req.Motif)
+	spriteMotif := motif
+	spriteDetail := strings.TrimSpace(req.SpriteDetail)
+	if spriteMotif == "" {
+		m, err := deriveSpriteMotif(a.Name, a.Persona, req.Hint)
+		if errors.Is(err, agent.ErrSpriteMotifInput) {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		motif = m.Motif
+		spriteMotif = m.SpriteMotif
+		if spriteDetail == "" {
+			spriteDetail = m.SpriteDetail
+		}
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+	sprite, err := s.hatchSprite(r.Context(), req.Provider, a.Name, spriteMotif, spriteDetail, false)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		writeAvatarGenerationError(w, err)
+		return
+	}
+	if r.Context().Err() != nil {
+		cleanupTempAvatar(sprite.AvatarPath)
+		return
+	}
+	resp := map[string]any{
+		"provider":     sprite.Provider,
+		"motif":        motif,
+		"spriteMotif":  spriteMotif,
+		"spriteDetail": spriteDetail,
+	}
+	if req.Apply {
+		err := s.saveHatchAvatar(id, sprite.AvatarPath)
+		cleanupTempAvatar(sprite.AvatarPath)
+		if err != nil {
+			if errors.Is(err, agent.ErrAgentBusy) {
+				writeError(w, http.StatusConflict, "agent_busy", err.Error())
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		resp["applied"] = true
+		writeJSONResponse(w, http.StatusOK, resp)
+		if req.PreviousPath != "" {
+			cleanupTempAvatar(req.PreviousPath)
+		}
+		return
+	}
+	resp["avatarPath"] = sprite.AvatarPath
+	resp["applied"] = false
+	if !writeAvatarJSONResponse(w, http.StatusOK, resp) {
 		cleanupTempAvatar(sprite.AvatarPath)
 		return
 	}

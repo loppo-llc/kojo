@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -285,5 +286,172 @@ func TestHatch_FailureBeforeCreateKeepsPreview(t *testing.T) {
 	}
 	if _, err := os.Stat(avatar); err != nil {
 		t.Fatalf("preview removed on pre-create failure: %v", err)
+	}
+}
+
+func newSpriteTarget(t *testing.T, srv *Server) *agent.Agent {
+	t.Helper()
+	a, err := srv.agents.Create(agent.AgentConfig{Name: "トウモン", Persona: "# トウモン\n\n## 本質\n\n共振する者。"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func agentSpritePost(srv *Server, id, body string, p auth.Principal) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+id+"/hatch-sprite", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.SetPathValue("id", id)
+	r = authedRequest(r, p)
+	w := httptest.NewRecorder()
+	srv.handleAgentHatchSprite(w, r)
+	return w
+}
+
+func stubSpriteMotif(t *testing.T, calls *int) {
+	t.Helper()
+	prev := deriveSpriteMotif
+	deriveSpriteMotif = func(name, persona, hint string) (*agent.SpriteMotif, error) {
+		*calls++
+		if !strings.Contains(persona, "共振する者") {
+			t.Errorf("persona not passed to motif derivation: %q", persona)
+		}
+		return &agent.SpriteMotif{Motif: "フォノン", SpriteMotif: "a phonon", SpriteDetail: "A glowing lattice distortion."}, nil
+	}
+	t.Cleanup(func() { deriveSpriteMotif = prev })
+}
+
+func TestAgentHatchSprite_RequiresOwnerOrDeputy(t *testing.T) {
+	srv := newHatchTestServer(t)
+	a := newSpriteTarget(t, srv)
+	calls := 0
+	stubSpriteMotif(t, &calls)
+	produced := stubHatchSprite(t, false)
+	denied := []auth.Principal{
+		{Role: auth.RoleAgent, AgentID: a.ID}, // the agent itself
+		{Role: auth.RolePrivAgent, AgentID: "ag_p"},
+		{Role: auth.RoleGuest},
+		{Role: auth.RolePeer},
+	}
+	for _, p := range denied {
+		w := agentSpritePost(srv, a.ID, `{"apply":true}`, p)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("%+v: status = %d, want 403 (%s)", p, w.Code, w.Body.String())
+		}
+	}
+	if calls != 0 || len(*produced) != 0 {
+		t.Fatalf("denied caller spent quota: motif calls %d, sprites %d", calls, len(*produced))
+	}
+	if got, _ := srv.agents.Get(a.ID); got.HasAvatar {
+		t.Fatal("denied caller changed the avatar")
+	}
+}
+
+func TestAgentHatchSprite_PreviewDerivesMotifFromPersona(t *testing.T) {
+	srv := newHatchTestServer(t)
+	a := newSpriteTarget(t, srv)
+	calls := 0
+	stubSpriteMotif(t, &calls)
+	stubHatchSprite(t, false)
+	w := agentSpritePost(srv, a.ID, `{}`, auth.Principal{Role: auth.RoleOwner})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		AvatarPath   string `json:"avatarPath"`
+		Motif        string `json:"motif"`
+		SpriteMotif  string `json:"spriteMotif"`
+		SpriteDetail string `json:"spriteDetail"`
+		Applied      bool   `json:"applied"`
+	}
+	readJSONResponse(t, w, &resp)
+	t.Cleanup(func() { cleanupTempAvatar(resp.AvatarPath) })
+	if calls != 1 || resp.Motif != "フォノン" || resp.SpriteMotif != "a phonon" || resp.SpriteDetail == "" {
+		t.Fatalf("calls = %d resp = %+v", calls, resp)
+	}
+	if resp.Applied || resp.AvatarPath == "" {
+		t.Fatalf("preview applied or missing path: %+v", resp)
+	}
+	if _, err := os.Stat(resp.AvatarPath); err != nil {
+		t.Fatalf("preview missing: %v", err)
+	}
+	if got, _ := srv.agents.Get(a.ID); got.HasAvatar {
+		t.Fatal("preview must not change the avatar")
+	}
+}
+
+func TestAgentHatchSprite_DeputyApplyWithGivenMotif(t *testing.T) {
+	srv := newHatchTestServer(t)
+	a := newSpriteTarget(t, srv)
+	calls := 0
+	stubSpriteMotif(t, &calls)
+	produced := stubHatchSprite(t, false)
+	prevPath := writeTestPNG(t)
+	deputy := auth.Principal{Role: auth.RoleAgent, AgentID: "ag_deputy", OwnerDeputy: true}
+	body := `{"motif":"a tuning fork","apply":true,"previousPath":"` + prevPath + `"}`
+	w := agentSpritePost(srv, a.ID, body, deputy)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		AvatarPath string `json:"avatarPath"`
+		Motif      string `json:"motif"`
+		Applied    bool   `json:"applied"`
+	}
+	readJSONResponse(t, w, &resp)
+	if calls != 0 {
+		t.Fatal("explicit motif must skip derivation")
+	}
+	if !resp.Applied || resp.AvatarPath != "" || resp.Motif != "a tuning fork" {
+		t.Fatalf("resp = %+v", resp)
+	}
+	if got, _ := srv.agents.Get(a.ID); !got.HasAvatar {
+		t.Fatal("avatar not saved")
+	}
+	for _, p := range append(*produced, prevPath) {
+		if _, err := os.Stat(filepath.Dir(p)); !os.IsNotExist(err) {
+			t.Fatalf("temp dir %s not cleaned up", p)
+		}
+	}
+}
+
+func TestAgentHatchSprite_FailureKeepsPreviousAndAvatar(t *testing.T) {
+	srv := newHatchTestServer(t)
+	a := newSpriteTarget(t, srv)
+	stubHatchSprite(t, true)
+	prevPath := writeTestPNG(t)
+	body := `{"motif":"key","previousPath":"` + prevPath + `"}`
+	w := agentSpritePost(srv, a.ID, body, auth.Principal{Role: auth.RoleOwner})
+	if w.Code == http.StatusOK {
+		t.Fatalf("failure returned 200: %s", w.Body.String())
+	}
+	if _, err := os.Stat(prevPath); err != nil {
+		t.Fatalf("previous preview removed: %v", err)
+	}
+	if got, _ := srv.agents.Get(a.ID); got.HasAvatar {
+		t.Fatal("failed generation changed the avatar (no SVG fallback expected)")
+	}
+}
+
+func TestAgentHatchSprite_UnknownAgent(t *testing.T) {
+	srv := newHatchTestServer(t)
+	w := agentSpritePost(srv, "ag_missing", `{"motif":"key"}`, auth.Principal{Role: auth.RoleOwner})
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", w.Code)
+	}
+}
+
+func TestAgentHatchSprite_InputErrorIs400(t *testing.T) {
+	srv := newHatchTestServer(t)
+	a := newSpriteTarget(t, srv)
+	stubHatchSprite(t, false)
+	prev := deriveSpriteMotif
+	deriveSpriteMotif = func(string, string, string) (*agent.SpriteMotif, error) {
+		return nil, fmt.Errorf("%w: persona is empty", agent.ErrSpriteMotifInput)
+	}
+	t.Cleanup(func() { deriveSpriteMotif = prev })
+	w := agentSpritePost(srv, a.ID, `{}`, auth.Principal{Role: auth.RoleOwner})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", w.Code)
 	}
 }

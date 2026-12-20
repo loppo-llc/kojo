@@ -25,4 +25,11 @@ Review-first flow (what the Web UI does):
 2. Optionally regenerate the sprite: `POST /api/v1/agents/hatch-sprite` with `{"name", "motif": identity.spriteMotif, "spriteDetail": identity.spriteDetail, "previousPath": avatar.avatarPath}`
 3. `POST /api/v1/agents/hatch` with `{"role", "name", "persona", "motif": identity.motif, "avatarPath"}` → creates the agent from the reviewed draft without regenerating
 
+Redrawing an existing agent's sprite (any agent, including ones that were not hatched):
+`curl {CURL_FLAGS} --max-time 600 -X POST '{API_BASE}/api/v1/agents/<agentId>/hatch-sprite' -H 'Content-Type: application/json' -d '{"apply":true}'`
+- Without `"motif"`, kojo reads the agent's persona.md and derives a creature/object motif from it (one LLM call). Pass `"motif"` (and optionally `"spriteDetail"`, one English sentence on how the motif shows in the body) to skip that; `"hint"` steers the derivation; `"provider"` as above
+- `"apply": true` saves the sprite as the agent's avatar right away → `{"applied": true, "motif", "spriteMotif", "spriteDetail"}`. Without it you get a preview `{"avatarPath", ...}`; adopt it with `POST /api/v1/agents/<agentId>/avatar/generated` `{"avatarPath"}` or drop it with `DELETE /api/v1/agents/preview-avatar?path=<avatarPath>`
+- A failure never replaces the current avatar (no initials fallback). Not available for an agent currently held on another peer
+- Only redraw when the Owner asked for it — it spends image-provider quota
+
 The new agent receives no grant (privileged / owner-deputy) from hatching. Tell the Owner what you hatched and why.

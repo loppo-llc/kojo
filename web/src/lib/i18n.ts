@@ -611,6 +611,28 @@ const messages = {
     ja: "AI画像生成に失敗したため現在のアバターを維持: {error}",
     en: "The current avatar was kept because AI image generation failed: {error}",
   },
+  "settings.spriteTitle": { ja: "ドット絵で生成 (デジモン風)", en: "Pixel-art sprite (monster style)" },
+  "settings.spriteMotifLabel": { ja: "モチーフ (任意)", en: "Motif (optional)" },
+  "settings.spriteMotifPlaceholder": {
+    ja: "空ならペルソナから決める (例: 結晶格子の中のフォノン)",
+    en: "Blank = derive from the persona (e.g. a phonon in a crystal lattice)",
+  },
+  "settings.spriteMotifHelp": {
+    ja: "保存済みの persona.md から生き物・物体のモチーフを決め、白背景の粗いドット絵を描く。決まったモチーフはここに入り、描き直しでも同じモチーフを使う。変えたいときは書き換えるか空にする。",
+    en: "Derives a creature/object motif from the saved persona.md and draws a coarse pixel sprite on white. The chosen motif fills this field and is reused on redraw; edit or clear it to change.",
+  },
+  "settings.spriteGenerate": { ja: "ドット絵で生成", en: "Draw sprite" },
+  "settings.spriteRegenerate": { ja: "描き直す", en: "Redraw" },
+  "settings.spriteGenerating": { ja: "生成中… (数分かかることがある)", en: "Drawing… (may take a few minutes)" },
+  "settings.spriteApply": { ja: "これを採用", en: "Use this" },
+  "settings.spriteApplying": { ja: "保存中...", en: "Saving..." },
+  "settings.spriteDiscard": { ja: "破棄", en: "Discard" },
+  "settings.spritePreviewAlt": { ja: "ドット絵のプレビュー", en: "Sprite preview" },
+  "settings.spriteNoPreview": { ja: "プレビューが返ってこなかった", en: "No preview was returned" },
+  "settings.spriteRemote": {
+    ja: "別のデバイスにいるエージェントには使えない",
+    en: "Not available while the agent is on another device",
+  },
   "settings.name": { ja: "名前", en: "Name" },
   "settings.personaPromptPlaceholder": {
     ja: "例: もっと毒舌にして",

@@ -51,6 +51,16 @@ export interface GeneratedAvatar {
   warning?: string;
 }
 
+export interface AgentHatchSpriteResult {
+  // Empty when apply was set (the sprite is already the avatar).
+  avatarPath?: string;
+  provider?: AvatarProvider;
+  motif: string;
+  spriteMotif: string;
+  spriteDetail: string;
+  applied: boolean;
+}
+
 // HatchIdentity is the generated Digimon-style identity from
 // /api/v1/agents/hatch-preview. spriteMotif / spriteDetail are English and
 // only feed the sprite prompt; nothing here is persisted except via persona.
@@ -1052,6 +1062,21 @@ export const agentApi = {
     provider?: AvatarProvider;
     previousPath?: string;
   }) => post<GeneratedAvatar>("/api/v1/agents/hatch-sprite", req),
+
+  // Redraws an existing agent's avatar as a hatch-style pixel sprite. An
+  // empty motif is derived from the agent's saved persona.md. Without apply
+  // the result is a temp preview (adopt via uploadGeneratedAvatar).
+  agentHatchSprite: (
+    agentId: string,
+    req: {
+      motif?: string;
+      spriteDetail?: string;
+      hint?: string;
+      provider?: AvatarProvider;
+      previousPath?: string;
+      apply?: boolean;
+    },
+  ) => post<AgentHatchSpriteResult>(`/api/v1/agents/${agentId}/hatch-sprite`, req),
 
   hatch: (req: HatchRequest) =>
     post<{ agent: AgentInfo; warnings?: string[] | null }>("/api/v1/agents/hatch", req),
