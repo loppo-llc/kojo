@@ -33,6 +33,14 @@ interface Props {
 //
 // Mount with key={agentId}: a pending preview belongs to one agent and is
 // discarded on unmount.
+// True when a failed publish cannot have consumed the temp preview: the
+// server rejected it before validation (409 agent busy) or no HTTP response
+// arrived at all.
+function publishLeftPreview(err: unknown): boolean {
+  const m = /^(\d{3}):/.exec(err instanceof Error ? err.message : "");
+  return !m || m[1] === "409";
+}
+
 export function AgentSpriteRegen({
   agentId,
   disabled,
@@ -120,16 +128,23 @@ export function AgentSpriteRegen({
       await agentApi.uploadGeneratedAvatar(agentId, preview.path);
       // After a switch to another agent the parent shows that agent now.
       if (mountedRef.current) onApplied();
+      if (mountedRef.current) setPreview(null);
     } catch (err) {
-      if (mountedRef.current) onError(errMsg(err));
-      // The publish handler removes the temp dir once it has validated the
-      // path; an earlier failure (busy agent, network) leaves it behind.
-      void agentApi.discardAvatarPreview(preview.path).catch(() => {});
-    } finally {
+      // The publish handler consumes the temp file only once it has validated
+      // the path. A busy agent (409) or a lost connection leaves the preview
+      // intact, so keep it for a retry instead of burning another generation;
+      // if it was consumed after all, the retry fails and lands here again.
+      const retryable = publishLeftPreview(err);
       if (mountedRef.current) {
-        setPreview(null);
-        setBusyState("");
+        onError(errMsg(err));
+        if (retryable) previewRef.current = preview.path;
+        else setPreview(null);
       }
+      if (!retryable || !mountedRef.current) {
+        void agentApi.discardAvatarPreview(preview.path).catch(() => {});
+      }
+    } finally {
+      if (mountedRef.current) setBusyState("");
     }
   };
 

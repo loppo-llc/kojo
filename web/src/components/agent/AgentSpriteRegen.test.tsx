@@ -114,6 +114,31 @@ describe("AgentSpriteRegen", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
+  it("keeps the preview for a retry when the agent is busy", async () => {
+    mocks.agentHatchSprite.mockResolvedValue({ avatarPath: "/tmp/kojo-avatar-1/a.png", motif: "鍵", spriteMotif: "a key", spriteDetail: "", applied: false });
+    mocks.uploadGeneratedAvatar.mockRejectedValueOnce(new Error("409: agent busy"));
+    const { props, unmount } = setup();
+    fireEvent.click(drawButton());
+    fireEvent.click(await screen.findByRole("button", { name: /これを採用|Use this/ }));
+    await waitFor(() => expect(props.onError).toHaveBeenCalledWith("409: agent busy"));
+    expect(screen.getByRole("img").getAttribute("src")).toBe("/preview?path=/tmp/kojo-avatar-1/a.png");
+    expect(mocks.discardAvatarPreview).not.toHaveBeenCalled();
+    // Still owned by the panel: leaving the page cleans it up.
+    unmount();
+    expect(mocks.discardAvatarPreview).toHaveBeenCalledWith("/tmp/kojo-avatar-1/a.png");
+  });
+
+  it("drops the preview when the publish consumed or rejected it", async () => {
+    mocks.agentHatchSprite.mockResolvedValue({ avatarPath: "/tmp/kojo-avatar-1/a.png", motif: "鍵", spriteMotif: "a key", spriteDetail: "", applied: false });
+    mocks.uploadGeneratedAvatar.mockRejectedValueOnce(new Error("500: save failed"));
+    const { props } = setup();
+    fireEvent.click(drawButton());
+    fireEvent.click(await screen.findByRole("button", { name: /これを採用|Use this/ }));
+    await waitFor(() => expect(props.onError).toHaveBeenCalledWith("500: save failed"));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(mocks.discardAvatarPreview).toHaveBeenCalledWith("/tmp/kojo-avatar-1/a.png");
+  });
+
   it("keeps the preview when a redraw fails", async () => {
     mocks.agentHatchSprite
       .mockResolvedValueOnce({ avatarPath: "/tmp/kojo-avatar-1/a.png", motif: "鍵", spriteMotif: "a key", spriteDetail: "", applied: false })
