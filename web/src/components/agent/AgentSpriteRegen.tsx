@@ -33,12 +33,14 @@ interface Props {
 //
 // Mount with key={agentId}: a pending preview belongs to one agent and is
 // discarded on unmount.
-// True when a failed publish cannot have consumed the temp preview: the
-// server rejected it before validation (409 agent busy) or no HTTP response
-// arrived at all.
+// Whether a failed publish may have left the temp preview usable. Only a 400
+// (path invalid, missing, or already consumed) or 404 (agent gone) is final;
+// anything else — busy agent, auth, gateway hiccup, lost connection — keeps
+// the preview for a retry. If the server did consume it (a save failure after
+// validation), the retry comes back 400 and the preview is dropped then.
 function publishLeftPreview(err: unknown): boolean {
   const m = /^(\d{3}):/.exec(err instanceof Error ? err.message : "");
-  return !m || m[1] === "409";
+  return !m || (m[1] !== "400" && m[1] !== "404");
 }
 
 export function AgentSpriteRegen({
@@ -130,10 +132,8 @@ export function AgentSpriteRegen({
       if (mountedRef.current) onApplied();
       if (mountedRef.current) setPreview(null);
     } catch (err) {
-      // The publish handler consumes the temp file only once it has validated
-      // the path. A busy agent (409) or a lost connection leaves the preview
-      // intact, so keep it for a retry instead of burning another generation;
-      // if it was consumed after all, the retry fails and lands here again.
+      // Keep a still-usable preview for a retry instead of burning another
+      // generation (see publishLeftPreview).
       const retryable = publishLeftPreview(err);
       if (mountedRef.current) {
         onError(errMsg(err));

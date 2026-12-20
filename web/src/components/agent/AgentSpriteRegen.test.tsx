@@ -130,11 +130,11 @@ describe("AgentSpriteRegen", () => {
 
   it("drops the preview when the publish consumed or rejected it", async () => {
     mocks.agentHatchSprite.mockResolvedValue({ avatarPath: "/tmp/kojo-avatar-1/a.png", motif: "鍵", spriteMotif: "a key", spriteDetail: "", applied: false });
-    mocks.uploadGeneratedAvatar.mockRejectedValueOnce(new Error("500: save failed"));
+    mocks.uploadGeneratedAvatar.mockRejectedValueOnce(new Error("400: avatar path not found"));
     const { props } = setup();
     fireEvent.click(drawButton());
     fireEvent.click(await screen.findByRole("button", { name: /これを採用|Use this/ }));
-    await waitFor(() => expect(props.onError).toHaveBeenCalledWith("500: save failed"));
+    await waitFor(() => expect(props.onError).toHaveBeenCalledWith("400: avatar path not found"));
     expect(screen.queryByRole("img")).toBeNull();
     expect(mocks.discardAvatarPreview).toHaveBeenCalledWith("/tmp/kojo-avatar-1/a.png");
   });
