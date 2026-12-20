@@ -7,7 +7,9 @@ const UPLOAD_FAILED = "Upload failed: ";
 /**
  * Owns the composer's file-attachment lifecycle: a hidden <input> ref, the
  * pending (uploaded but not-yet-sent) attachments, and the upload/remove
- * handlers. Uploads run concurrently — including overlapping picker batches:
+ * handlers (`addFiles` is the source-agnostic entry point shared by the
+ * picker, drag & drop and clipboard paste). Uploads run concurrently —
+ * including overlapping batches:
  * `uploading` stays true until every in-flight batch settles, so the composer
  * can keep the picker enabled and gate only the send. Partial failures
  * surface as an error string while successful uploads still attach.
@@ -36,12 +38,10 @@ export function useFileUpload(peerId?: string, scope?: string) {
   genRef.current = target.gen;
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileSelect = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    // Snapshot the live FileList before resetting the input: clearing
-    // `value` empties it, and the reset has to happen now (not after the
-    // upload) so the same file can be re-picked while this batch runs.
-    const files = e.target.files ? Array.from(e.target.files) : [];
-    e.target.value = "";
+  // Shared upload path for every attach source (file picker, drag & drop,
+  // clipboard paste). Each call is one batch that counts toward `uploading`
+  // until it settles.
+  const addFiles = useCallback(async (files: File[]) => {
     if (files.length === 0) return;
     const gen = genRef.current;
     setInFlight((m) => ({ ...m, [gen]: (m[gen] ?? 0) + 1 }));
@@ -84,6 +84,15 @@ export function useFileUpload(peerId?: string, scope?: string) {
     }
   }, [peerId]);
 
+  const handleFileSelect = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    // Snapshot the live FileList before resetting the input: clearing
+    // `value` empties it, and the reset has to happen now (not after the
+    // upload) so the same file can be re-picked while this batch runs.
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    await addFiles(files);
+  }, [addFiles]);
+
   const removePendingFile = useCallback((index: number) => {
     setPendingFiles((prev) => prev.filter((_, i) => i !== index));
   }, []);
@@ -96,6 +105,7 @@ export function useFileUpload(peerId?: string, scope?: string) {
     setUploadError,
     fileInputRef,
     handleFileSelect,
+    addFiles,
     removePendingFile,
   };
 }

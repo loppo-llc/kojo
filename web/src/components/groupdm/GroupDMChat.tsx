@@ -17,6 +17,7 @@ import { useEnterSends } from "../../lib/preferences";
 import { formatTime } from "../../lib/utils";
 import { reuseUnchangedMessages } from "../../lib/reuseUnchanged";
 import { useFileUpload } from "../../hooks/useFileUpload";
+import { useComposerAttachInput } from "../../hooks/useComposerAttachInput";
 import { useDraftInput } from "../../hooks/useDraftInput";
 import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import { useChatScroll } from "../../hooks/useChatScroll";
@@ -26,6 +27,7 @@ import {
   PendingAttachments,
   LoadMoreButton,
   AttachButton,
+  DropOverlay,
   SendButton,
   enterToSend,
 } from "../chatComposer";
@@ -101,8 +103,14 @@ export function GroupDMChat() {
     setUploadError,
     fileInputRef,
     handleFileSelect,
+    addFiles,
     removePendingFile,
   } = useFileUpload(undefined, id);
+  const attachInput = useComposerAttachInput({
+    addFiles,
+    disabled: sending,
+    onError: setUploadError,
+  });
 
   useEffect(() => {
     if (!id) return;
@@ -282,7 +290,8 @@ export function GroupDMChat() {
   );
 
   return (
-    <div className="flex flex-col h-full bg-app text-ink">
+    <div className="relative flex flex-col h-full bg-app text-ink" {...attachInput.dropZoneProps}>
+      <DropOverlay active={attachInput.dragActive} disabled={sending} />
       {/* Header */}
       <header className="sticky top-0 z-40 flex h-[52px] shrink-0 items-center gap-2 border-b border-hairline bg-app/85 px-2 backdrop-blur sm:px-3">
         <button
@@ -608,6 +617,7 @@ export function GroupDMChat() {
                 onChange={(e) => setInput(e.target.value)}
                 onInput={handleTextareaInput}
                 onKeyDown={handleKeyDown}
+                onPaste={attachInput.onPaste}
                 placeholder={t("gdm.groupPlaceholder", {
                   key: enterSends ? "Enter" : "Ctrl+Enter",
                 })}
