@@ -30,10 +30,13 @@ function pad2(n: number): string {
  * Browsers hand clipboard images over as a generic "image.png" (or with no
  * name at all, which the upload endpoint rejects as a missing file field).
  * Give them a distinguishable timestamped name; real file names — e.g. a
- * file copied in Finder/Explorer — are kept as-is.
+ * file copied in Finder/Explorer — are kept as-is. A copied file that is
+ * literally called "image.png" is recognized by the file manager also
+ * putting its name on the clipboard as text (`plainText`).
  */
-export function namePastedFile(file: File, index: number, now: Date): File {
+export function namePastedFile(file: File, index: number, now: Date, plainText = ""): File {
   if (file.name && !/^image\.[a-z0-9]+$/i.test(file.name)) return file;
+  if (file.name && plainText.includes(file.name)) return file;
   const ext =
     IMAGE_EXT[file.type] ??
     (/\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase() || "bin");
@@ -72,9 +75,9 @@ export function clipboardAttachFiles(dt: DataTransfer | null, now = new Date()):
   }
   if (files.length === 0) return [];
   const types = Array.from(dt.types ?? []);
-  const hasPlain = dt.getData("text/plain").trim() !== "";
-  if (hasPlain && types.includes("text/html")) return [];
-  files = files.map((f, i) => namePastedFile(f, i, now));
+  const plain = dt.getData("text/plain");
+  if (plain.trim() !== "" && types.includes("text/html")) return [];
+  files = files.map((f, i) => namePastedFile(f, i, now, plain));
   return files;
 }
 

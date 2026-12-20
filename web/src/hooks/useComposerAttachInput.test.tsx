@@ -68,6 +68,11 @@ describe("clipboardAttachFiles", () => {
     expect(clipboardAttachFiles(fakeDT({ files: [f], data: { "text/plain": "a.csv" } }), NOW)).toEqual([f]);
   });
 
+  it("keeps the name of a copied file literally called image.png", () => {
+    const f = new File(["x"], "image.png", { type: "image/png" });
+    expect(clipboardAttachFiles(fakeDT({ files: [f], data: { "text/plain": "image.png" } }), NOW)).toEqual([f]);
+  });
+
   it("keeps an office copy (plain + html + rendered image) a text paste", () => {
     const dt = fakeDT({ files: [png()], data: { "text/plain": "A1\tB1", "text/html": "<table>" } });
     expect(clipboardAttachFiles(dt, NOW)).toEqual([]);
