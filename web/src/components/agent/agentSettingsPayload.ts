@@ -39,7 +39,6 @@ export interface AgentSettingsFormState {
     stylePrompt: string;
   };
   disabledInjections: string[];
-  autoEffort: boolean;
   /**
    * Explicit codex "apps" choice to send, or undefined to leave the
    * stored value (and the per-tool default) untouched.
@@ -201,7 +200,6 @@ export function buildAgentSavePayload(state: AgentSettingsFormState): AgentUpdat
       stylePrompt: state.tts.stylePrompt.trim() || undefined,
     },
     disabledInjections: state.disabledInjections,
-    autoEffort: state.autoEffort,
     codexApps: isCodexCLITool(state.tool) ? state.codexApps : undefined,
     maxOutputTokens: supportsMaxOutputTokens(state.tool) ? state.maxOutputTokens : undefined,
   };

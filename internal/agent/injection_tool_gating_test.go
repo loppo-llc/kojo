@@ -113,6 +113,7 @@ func TestInjectionToolGating_MatchesWebToolOnlyList(t *testing.T) {
 		InjectionMemorySearch:       true,
 		InjectionRecentConversation: true,
 		InjectionPersonaAnchor:      true,
+		"model_switch_info":         true, // removed toggle, accepted no-op
 	}
 	var unexpected []string
 	for _, key := range inertForBare {

@@ -33,7 +33,6 @@ import (
 //   - publicProfile         (notes / profile text)
 //   - publicProfileOverride
 //   - effort                (read per-turn, no session mutation)
-//   - autoEffort
 //   - disabledInjections    (context-injection checklist)
 //   - silentStart / silentEnd / notifyDuringSilent
 //
@@ -67,7 +66,6 @@ var hubLocalSafePatchKeys = map[string]bool{
 	"publicprofile":         true,
 	"publicprofileoverride": true,
 	"effort":                true,
-	"autoeffort":            true,
 	"disabledinjections":    true,
 	"silentstart":           true,
 	"silentend":             true,
@@ -352,9 +350,6 @@ func pendingMatchesRow(cfg AgentUpdateConfig, row *Agent) bool {
 	if cfg.Effort != nil && *cfg.Effort != row.Effort {
 		return false
 	}
-	if cfg.AutoEffort != nil && *cfg.AutoEffort != boolPtr(row.AutoEffort) {
-		return false
-	}
 	if cfg.DisabledInjections != nil &&
 		!equalStringSets(normalizeDisabledInjections(*cfg.DisabledInjections), row.DisabledInjections) {
 		return false
@@ -388,9 +383,6 @@ func captureHubLocalBase(a *Agent, cfg AgentUpdateConfig) AgentUpdateConfig {
 	}
 	if cfg.Effort != nil {
 		base.Effort = strp(a.Effort)
-	}
-	if cfg.AutoEffort != nil {
-		base.AutoEffort = boolp(a.AutoEffort != nil && *a.AutoEffort)
 	}
 	if cfg.DisabledInjections != nil {
 		di := append([]string(nil), a.DisabledInjections...)
@@ -549,7 +541,7 @@ func (m *Manager) clearHubLocalOverridePending(id, expectETag string) {
 func isEmptyHubLocalCfg(cfg AgentUpdateConfig) bool {
 	return cfg.Name == nil && cfg.PublicProfile == nil &&
 		cfg.PublicProfileOverride == nil && cfg.Effort == nil &&
-		cfg.AutoEffort == nil && cfg.DisabledInjections == nil &&
+		cfg.DisabledInjections == nil &&
 		cfg.SilentStart == nil && cfg.SilentEnd == nil &&
 		cfg.NotifyDuringSilent == nil
 }
@@ -589,9 +581,6 @@ func mergeHubLocalCfg(dst *AgentUpdateConfig, src AgentUpdateConfig) {
 	if src.Effort != nil {
 		dst.Effort = src.Effort
 	}
-	if src.AutoEffort != nil {
-		dst.AutoEffort = src.AutoEffort
-	}
 	if src.DisabledInjections != nil {
 		dst.DisabledInjections = src.DisabledInjections
 	}
@@ -621,9 +610,6 @@ func mergeHubLocalBase(rec *hubLocalOverrideRecord, base AgentUpdateConfig) {
 	}
 	if rec.Cfg.Effort == nil {
 		rec.Base.Effort = base.Effort
-	}
-	if rec.Cfg.AutoEffort == nil {
-		rec.Base.AutoEffort = base.AutoEffort
 	}
 	if rec.Cfg.DisabledInjections == nil {
 		rec.Base.DisabledInjections = base.DisabledInjections
@@ -681,14 +667,6 @@ func mergeAgainstIngestedRow(row *Agent, ov hubLocalOverrideRecord) (AgentUpdate
 			applied = append(applied, "effort")
 		} else {
 			dropped = append(dropped, "effort")
-		}
-	}
-	if ov.Cfg.AutoEffort != nil {
-		if boolEq(ov.Base.AutoEffort, boolPtr(row.AutoEffort)) {
-			out.AutoEffort = ov.Cfg.AutoEffort
-			applied = append(applied, "autoEffort")
-		} else {
-			dropped = append(dropped, "autoEffort")
 		}
 	}
 	if ov.Cfg.DisabledInjections != nil {
@@ -959,9 +937,6 @@ func assignHubLocalCfg(a *Agent, cfg AgentUpdateConfig) {
 	}
 	if cfg.Effort != nil {
 		a.Effort = *cfg.Effort
-	}
-	if cfg.AutoEffort != nil {
-		a.AutoEffort = cfg.AutoEffort
 	}
 	if cfg.DisabledInjections != nil {
 		a.DisabledInjections = normalizeDisabledInjections(*cfg.DisabledInjections)

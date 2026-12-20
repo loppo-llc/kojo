@@ -126,7 +126,11 @@ func TestAllowNonOwner_OwnerDeputy(t *testing.T) {
 		// None of it leaks to a plain agent.
 		{http.MethodGet, "/api/v1/sessions", plainP, false},
 		{http.MethodPost, "/api/v1/tts/preview", plainP, false},
-		{http.MethodPost, "/api/v1/agents/ag_x/tts/synthesize", plainP, false},
+		// Own-voice synthesis is self-scoped (kojo-tts-speak), never
+		// another agent's.
+		{http.MethodPost, "/api/v1/agents/ag_x/tts/synthesize", plainP, true},
+		{http.MethodPost, "/api/v1/agents/ag_y/tts/synthesize", plainP, false},
+		{http.MethodGet, "/api/v1/agents/ag_x/tts/synthesize", plainP, false},
 		{http.MethodPost, "/api/v1/system/restart", plainP, false},
 		// A plain agent is untouched by any of this.
 		{http.MethodPatch, "/api/v1/agents/ag_y", plainP, false},
@@ -164,6 +168,28 @@ func TestResolver_StampsOwnerDeputy(t *testing.T) {
 	}
 	if p := r.Resolve(plainTok); p.Role != RoleAgent || p.OwnerDeputy {
 		t.Errorf("plain agent resolved to %+v", p)
+	}
+}
+
+func TestModelSwitchRoute_SelfOnly(t *testing.T) {
+	const self = "/api/v1/agents/ag_x/model-switch"
+	const other = "/api/v1/agents/ag_y/model-switch"
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		if !AllowNonOwner(plainP, method, self) {
+			t.Errorf("%s: agent denied its own model switch", method)
+		}
+		if AllowNonOwner(plainP, method, other) {
+			t.Errorf("%s: agent reached another agent's model switch", method)
+		}
+	}
+	if AllowNonOwner(deputyP, http.MethodPost, other) {
+		t.Error("deputy reached another agent's model switch")
+	}
+	if !AllowNonOwner(deputyP, http.MethodPost, self) {
+		t.Error("deputy denied its own model switch")
+	}
+	if AllowNonOwner(plainP, http.MethodDelete, self) {
+		t.Error("DELETE allowed")
 	}
 }
 

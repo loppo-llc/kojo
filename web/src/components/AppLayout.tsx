@@ -1,5 +1,6 @@
 import { Outlet, useLocation } from "react-router";
 import { Dashboard } from "./Dashboard";
+import { Redacted } from "./Redacted";
 import { Wordmark } from "./ui/Wordmark";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useT } from "../lib/i18n";
@@ -39,7 +40,7 @@ export function AppLayout() {
   // "new / settings" panes get their own stable keys so switching to them
   // from a conversation remounts cleanly and they don't collide with the
   // "/" index key. (/agents/new already matches the id regex → "agents/new".)
-  const m = location.pathname.match(/^\/(agents|groupdms|session)\/([^/]+)/);
+  const m = location.pathname.match(/^\/(agents|groupdms|threads|session)\/([^/]+)/);
   let detailKey = "index";
   if (m) {
     detailKey = `${m[1]}/${m[2]}`;
@@ -48,18 +49,22 @@ export function AppLayout() {
   } else if (location.pathname === "/settings") {
     detailKey = "settings";
   }
+  const isChat = (m?.[1] === "agents" && m[2] !== "new") || m?.[1] === "groupdms" || m?.[1] === "threads";
 
   return (
     <div className="h-full bg-app lg:grid lg:grid-cols-[360px_minmax(0,1fr)] lg:grid-rows-1">
       {showSidebar && (
         <aside className="h-full min-w-0 lg:min-h-0 lg:overflow-y-auto lg:border-r lg:border-hairline">
-          <Dashboard variant="sidebar" />
+          {/* Rows preview the last message. */}
+          <Redacted className="h-full">
+            <Dashboard variant="sidebar" />
+          </Redacted>
         </aside>
       )}
       <main className={`h-full min-h-0 min-w-0 ${isIndex ? "hidden lg:block" : ""}`}>
-        <div key={detailKey} className="h-full min-h-0">
+        <Redacted key={detailKey} disabled={!isChat} className="h-full min-h-0">
           <Outlet />
-        </div>
+        </Redacted>
       </main>
     </div>
   );

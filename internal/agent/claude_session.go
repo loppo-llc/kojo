@@ -1544,6 +1544,15 @@ func (m *Manager) closeClaudeSessionSync(agentID string) {
 	}
 }
 
+// closeClaudeMainSessionSync is closeClaudeSessionSync for the main-chat
+// process only: keyed (thread / Slack) processes keep running. Used by a
+// rewind, which trims only the main session JSONL.
+func (m *Manager) closeClaudeMainSessionSync(agentID string) {
+	if cb, ok := m.backends["claude"].(*ClaudeBackend); ok {
+		cb.CloseMainSessionSync(agentID)
+	}
+}
+
 // claudeSessionInTurn reports whether the agent's persistent claude process is
 // mid-turn. An idle live session is not busy.
 func (m *Manager) claudeSessionInTurn(agentID string) bool {
@@ -1622,6 +1631,21 @@ func (b *ClaudeBackend) CloseSessionSync(agentID string) {
 	closeSessionsSync(sessions)
 }
 
+// CloseMainSessionSync is CloseSessionSync for the main-chat session only.
+func (b *ClaudeBackend) CloseMainSessionSync(agentID string) {
+	b.sessMu.Lock()
+	var sessions []*claudeSession
+	if s := b.sessions[agentID]; s != nil && s.agentID == agentID {
+		sessions = append(sessions, s)
+		delete(b.sessions, agentID)
+	}
+	b.sessMu.Unlock()
+	for _, s := range sessions {
+		s.markCloseReason("agent session reset")
+	}
+	closeSessionsSync(sessions)
+}
+
 // CloseSessionSyncExceptKeyed is CloseSessionSync minus the keyed session for
 // preserveKey. A self-initiated device switch runs inside that keyed turn: the
 // turn's tool call is the HTTP request driving the switch, so closing its
@@ -1652,6 +1676,20 @@ func (b *ClaudeBackend) CloseSessionSyncExceptKeyed(agentID, preserveKey string)
 // CloseAllSessions terminates every live persistent process. Used by the
 // restart drain so a device switch / restart doesn't strand a process.
 func (b *ClaudeBackend) CloseAllSessions() {
+	for _, s := range b.takeAllSessions() {
+		s.close()
+	}
+}
+
+// CloseAllSessionsSync is CloseAllSessions that also waits (bounded,
+// escalating to SIGKILL) for every process to exit.
+func (b *ClaudeBackend) CloseAllSessionsSync() {
+	closeSessionsSync(b.takeAllSessions())
+}
+
+// takeAllSessions empties the pool and returns its sessions, already
+// marked with the shutdown close reason.
+func (b *ClaudeBackend) takeAllSessions() []*claudeSession {
 	b.sessMu.Lock()
 	sessions := make([]*claudeSession, 0, len(b.sessions))
 	for id, s := range b.sessions {
@@ -1661,8 +1699,8 @@ func (b *ClaudeBackend) CloseAllSessions() {
 	b.sessMu.Unlock()
 	for _, s := range sessions {
 		s.markCloseReason("kojo shutting down")
-		s.close()
 	}
+	return sessions
 }
 
 // CloseClaudeSession terminates the agent's persistent claude process, if any.
@@ -1724,6 +1762,15 @@ func (m *Manager) CloseAllClaudeSessions() {
 	}
 }
 
+// CloseAllClaudeSessionsSync terminates all persistent claude processes
+// and waits (bounded) for them to exit, so nothing the CLI does after
+// its turn can race a caller that removes the data dir next.
+func (m *Manager) CloseAllClaudeSessionsSync() {
+	if cb, ok := m.backends["claude"].(*ClaudeBackend); ok {
+		cb.CloseAllSessionsSync()
+	}
+}
+
 // HasLiveSession reports whether a persistent process currently exists for the
 // agent (used by lifecycle idle checks).
 func (b *ClaudeBackend) HasLiveSession(agentID string) bool {
@@ -1750,4 +1797,13 @@ func (b *ClaudeBackend) SessionInTurn(agentID string) bool {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	return sess.state == sessInTurn
+}
+
+// headRunes returns the first n runes of s.
+func headRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }

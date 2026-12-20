@@ -634,6 +634,10 @@ function FileViewer({
   const t = useT();
   const { view, error, loading, name, path } = state;
   const isMarkdown = view?.type === "text" && view.language === "markdown";
+  // SVG is text the server hands back for editing, but the default view
+  // should be the picture — same rendered/raw toggle as markdown.
+  const isSvg = view?.type === "text" && /\.svg$/i.test(name);
+  const hasRendered = isMarkdown || isSvg;
   const [mdView, setMdView] = useState<"rendered" | "raw">("rendered");
 
   // ── editor ──
@@ -845,7 +849,7 @@ function FileViewer({
             </button>
           </>
         ) : (<>
-        {isMarkdown && (
+        {hasRendered && (
           <div className="flex shrink-0 items-center overflow-hidden rounded-lg border border-hairline">
             <button
               onClick={() => setMdView("rendered")}
@@ -854,9 +858,9 @@ function FileViewer({
                   ? "bg-copper/10 text-copper"
                   : "bg-raised text-ink-faint hover:text-ink-dim"
               }`}
-              title={t("fdb.renderMd")}
+              title={t(isSvg ? "fdb.renderSvg" : "fdb.renderMd")}
             >
-              md
+              {isSvg ? "svg" : "md"}
             </button>
             <button
               onClick={() => setMdView("raw")}
@@ -938,6 +942,15 @@ function FileViewer({
         ) : isMarkdown && mdView === "rendered" ? (
           <div className="px-4 py-4 text-sm">
             <MarkdownRenderer content={view!.content ?? ""} />
+          </div>
+        ) : isSvg && mdView === "rendered" ? (
+          <div className="flex min-h-full items-center justify-center p-4">
+            <img
+              // etag busts the cache so a save shows the new drawing.
+              src={`${dataSource.rawUrl(path)}&v=${encodeURIComponent(view!.etag ?? "")}`}
+              alt={name}
+              className="max-h-full max-w-full rounded-lg object-contain"
+            />
           </div>
         ) : view?.type === "text" ? (
           <pre className="whitespace-pre-wrap break-words p-4 font-mono text-[12px] leading-relaxed text-ink">

@@ -42,34 +42,42 @@ func TestHandleSteerAgent_EmptyContent(t *testing.T) {
 	}
 }
 
-// TestHandleSteerGroupDM_NotBusy verifies a 409 when no thread turn is in
-// flight for the room.
-func TestHandleSteerGroupDM_NotBusy(t *testing.T) {
+// TestHandleSteerThread_NotBusy verifies a 409 when no thread turn is in
+// flight for the thread.
+func TestHandleSteerThread_NotBusy(t *testing.T) {
 	srv, _, group, _ := newGroupDMHandlerTestServer(t)
+	th, err := srv.threads.Create(group.Members[0].AgentID)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	body := bytes.NewBufferString(`{"content":"steer this"}`)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/groupdms/"+group.ID+"/steer", body)
-	req.SetPathValue("id", group.ID)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/threads/"+th.ID+"/steer", body)
+	req.SetPathValue("id", th.ID)
 	req = authedRequest(req, auth.Principal{Role: auth.RoleOwner})
 
 	rr := httptest.NewRecorder()
-	srv.handleSteerGroupDM(rr, req)
+	srv.handleSteerThread(rr, req)
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 }
 
-// TestHandleSteerGroupDM_EmptyContent verifies a 400 for blank content.
-func TestHandleSteerGroupDM_EmptyContent(t *testing.T) {
+// TestHandleSteerThread_EmptyContent verifies a 400 for blank content.
+func TestHandleSteerThread_EmptyContent(t *testing.T) {
 	srv, _, group, _ := newGroupDMHandlerTestServer(t)
+	th, err := srv.threads.Create(group.Members[0].AgentID)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	body := bytes.NewBufferString(`{"content":""}`)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/groupdms/"+group.ID+"/steer", body)
-	req.SetPathValue("id", group.ID)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/threads/"+th.ID+"/steer", body)
+	req.SetPathValue("id", th.ID)
 	req = authedRequest(req, auth.Principal{Role: auth.RoleOwner})
 
 	rr := httptest.NewRecorder()
-	srv.handleSteerGroupDM(rr, req)
+	srv.handleSteerThread(rr, req)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}

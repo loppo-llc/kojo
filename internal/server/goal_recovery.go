@@ -286,7 +286,7 @@ func (s *Server) resumeGoalSurface(ctx context.Context, req goalRecoveryRequest)
 	if err != nil || q == nil {
 		return errors.New("invalid native goal recovery identity")
 	}
-	if strings.HasPrefix(req.SessionKey, "groupdm:") {
+	if agent.IsWebUIThreadSessionKey(req.SessionKey) {
 		return s.agents.WakeThread(req.AgentID, req.SessionKey, command)
 	}
 	if strings.HasPrefix(req.SessionKey, req.AgentID+":slack:") {

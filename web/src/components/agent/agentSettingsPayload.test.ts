@@ -35,7 +35,6 @@ function baseState(over: Partial<AgentSettingsFormState> = {}): AgentSettingsFor
     allowProtectedPaths: ["/etc"],
     tts: { enabled: false, model: "", voice: "", stylePrompt: "" },
     disabledInjections: [],
-    autoEffort: true,
     maxOutputTokens: 0,
     ...over,
   };
@@ -103,11 +102,6 @@ describe("buildAgentSavePayload", () => {
     expect(isCodexCLITool("custom-codex")).toBe(true);
     expect(isCodexCLITool("custom")).toBe(false);
     expect(isCodexCLITool("claude")).toBe(false);
-  });
-
-  it("forwards autoEffort as-is", () => {
-    expect(buildAgentSavePayload(baseState({ autoEffort: true })).autoEffort).toBe(true);
-    expect(buildAgentSavePayload(baseState({ autoEffort: false })).autoEffort).toBe(false);
   });
 
   it("forwards effort for tools that do support it", () => {
@@ -206,9 +200,9 @@ describe("buildAgentSavePayload", () => {
   it("passes through disabledInjections verbatim", () => {
     expect(buildAgentSavePayload(baseState()).disabledInjections).toEqual([]);
     expect(
-      buildAgentSavePayload(baseState({ disabledInjections: ["memory_search", "diary_notes"] }))
+      buildAgentSavePayload(baseState({ disabledInjections: ["memory_search", "persona_anchor"] }))
         .disabledInjections,
-    ).toEqual(["memory_search", "diary_notes"]);
+    ).toEqual(["memory_search", "persona_anchor"]);
   });
 });
 

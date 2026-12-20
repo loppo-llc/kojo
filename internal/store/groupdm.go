@@ -39,15 +39,11 @@ var validNotifyModes = map[string]bool{
 }
 
 // validGroupDMKinds enumerates the room kinds. "group" is the classic
-// multi-member room; "dm" is a first-class 1:1 room (sugar over the same
-// machinery, listed separately in the UI). Empty is normalized to "group".
-// "thread" is a first-class parallel human↔agent thread room: always freshly
-// created (no member-set dedup / dm_member_key), driven by a one-shot side
-// conversation just like a single-agent "dm". Empty is normalized to "group".
+// multi-member room; "dm" is a 1:1 agent-to-agent room. Empty is normalized
+// to "group". Human↔agent side-threads live in the dedicated `threads` table.
 var validGroupDMKinds = map[string]bool{
-	"group":  true,
-	"dm":     true,
-	"thread": true,
+	"group": true,
+	"dm":    true,
 }
 
 // UserSenderID is the reserved agent_id for messages posted by the

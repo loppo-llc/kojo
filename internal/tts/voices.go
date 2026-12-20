@@ -1,6 +1,6 @@
 package tts
 
-import "strings"
+import "regexp"
 
 // VoiceInfo pairs a voice id with the descriptive trait Google publishes
 // in the Gemini TTS docs and the gender label Google publishes for the
@@ -62,37 +62,43 @@ var Voices = func() []string {
 	return out
 }()
 
-// IsValidVoice reports whether the given name is in the canonical voice list.
+// voiceIDRe bounds the voice ids accepted for Gemini. Besides the 30
+// catalog voices, Gemini 3.8 TTS takes the Extended Voice Library ids
+// listed by GET /v1beta/voices (e.g. "ja-jp-assistant-3"), saved Voice
+// Design / Replication voices ("voice_...") and one-shot replication keys
+// ("voicekey_..."). Google documents no grammar for them, so this only
+// keeps the value a plain token; an unknown id surfaces as a 404 from the
+// API at synth time.
+var voiceIDRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+
+// IsValidVoice reports whether name is acceptable as a Gemini voice id.
 // Empty string is rejected.
 func IsValidVoice(name string) bool {
-	if name == "" {
-		return false
-	}
-	for _, v := range VoiceCatalog {
-		if v.Name == name {
-			return true
-		}
-	}
-	return false
+	return voiceIDRe.MatchString(name)
 }
 
 // Models is the set of TTS models we accept from clients.
 var Models = []string{
 	"gemini-3.8-flash-lite-tts",
 	"gemini-3.8-flash-tts",
-	"gemini-3.1-flash-tts-preview",
-	"gemini-2.5-flash-preview-tts",
-	"gemini-2.5-pro-preview-tts",
 }
 
-// usesInteractionsAPI reports whether the model must be driven through
-// the Interactions API (POST /v1beta/interactions) instead of
-// :generateContent. Gemini 3.8 TTS treats the text strictly as a verbatim
-// transcript, so the style prompt has to travel in
-// speech_metadata.style — :generateContent has no such field and would
-// read the narrator framing and style prompt aloud.
-func usesInteractionsAPI(model string) bool {
-	return strings.HasPrefix(model, "gemini-3.8-")
+// retiredModels maps TTS models Google shuts down on 2026-12-18 to their
+// documented replacement, so an agent that still stores one keeps speaking instead of
+// failing validation or synthesis.
+var retiredModels = map[string]string{
+	"gemini-3.1-flash-tts-preview": "gemini-3.8-flash-tts",
+	"gemini-2.5-flash-preview-tts": "gemini-3.8-flash-tts",
+	"gemini-2.5-pro-preview-tts":   "gemini-3.8-flash-tts",
+}
+
+// MigrateModel returns the replacement for a retired model id and the id
+// itself otherwise.
+func MigrateModel(name string) string {
+	if r, ok := retiredModels[name]; ok {
+		return r
+	}
+	return name
 }
 
 // IsValidModel reports whether the given model id is in the accepted list.

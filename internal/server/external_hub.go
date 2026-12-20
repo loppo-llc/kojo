@@ -305,6 +305,7 @@ func (b externalBridge) LookupExternal(id string) (agent.ExternalInfo, bool) {
 
 func (b externalBridge) PublishExternal(id string, ev agent.ExternalEvent) {
 	b.s.external.hub.publish(id, ev)
+	b.s.enqueueExternalPush(id, ev)
 }
 
 func (b externalBridge) ExternalTrust(groupID string) string {
@@ -331,6 +332,8 @@ func (s *Server) onExternalAgentDeleted(id string) {
 		s.groupdms.RemoveExternal(id)
 	}
 	s.external.hub.forget(id)
+	s.external.pusher.forget(id)
+	s.deleteExternalPushSecrets(id)
 	if st := s.externalStore(); st != nil {
 		if _, err := st.DB().ExecContext(context.Background(),
 			`DELETE FROM external_agent_cursors WHERE external_id = ?`, id); err != nil {
@@ -382,6 +385,21 @@ func (s *Server) takeExternalToken(id string, perMin int) (bool, time.Duration) 
 	}
 	wait := time.Duration((1 - b.tokens) / rate * float64(time.Second))
 	return false, wait
+}
+
+func (s *Server) refundExternalToken(id string, perMin int) {
+	if perMin <= 0 {
+		perMin = externalDefaultRatePer
+	}
+	capacity := float64(perMin)
+	s.external.rateMu.Lock()
+	defer s.external.rateMu.Unlock()
+	if b := s.external.buckets[id]; b != nil {
+		b.tokens++
+		if b.tokens > capacity {
+			b.tokens = capacity
+		}
+	}
 }
 
 // ---------------------------------------------------------------------
@@ -603,12 +621,14 @@ func (s *Server) handleExternalPostMessage(w http.ResponseWriter, r *http.Reques
 		var staleErr *agent.StaleExpectedIDError
 		switch {
 		case errors.As(err, &missingErr):
+			s.refundExternalToken(c.rec.ID, c.rec.RatePerMin)
 			writeJSONResponse(w, http.StatusConflict, map[string]any{
 				"error":           "expected_latest_id_required",
 				"message":         "expectedLatestId is required; read the room first and repost with the returned latestMessageId",
 				"latestMessageId": missingErr.Latest,
 			})
 		case errors.As(err, &staleErr):
+			s.refundExternalToken(c.rec.ID, c.rec.RatePerMin)
 			newMsgs := staleErr.NewMessages
 			if newMsgs == nil {
 				newMsgs = []*agent.GroupMessage{}
@@ -619,11 +639,6 @@ func (s *Server) handleExternalPostMessage(w http.ResponseWriter, r *http.Reques
 				"latestMessageId": staleErr.Latest,
 				"newMessages":     newMsgs,
 				"hasMore":         staleErr.HasMore,
-			})
-		case errors.Is(err, agent.ErrExternalHopLimit):
-			writeJSONResponse(w, http.StatusTooManyRequests, map[string]any{
-				"error":   "hop_limit",
-				"message": "the agent relay chain reached the room's hop limit; wait for the user or a fresh message",
 			})
 		case errors.Is(err, agent.ErrExternalDisabled):
 			writeError(w, http.StatusForbidden, "disabled", "external agent is disabled")

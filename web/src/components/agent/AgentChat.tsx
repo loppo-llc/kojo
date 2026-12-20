@@ -14,6 +14,7 @@ import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import { useChatScroll } from "../../hooks/useChatScroll";
 import { useChatPagination } from "../../hooks/useChatPagination";
 import { useSpeechInput } from "../../hooks/useSpeechInput";
+import { useSTTConfig } from "../../lib/sttConfig";
 import {
   DismissibleError,
   PendingAttachments,
@@ -26,6 +27,7 @@ import {
 } from "../chatComposer";
 import { ChatMessage, StreamingMessage } from "./ChatMessage";
 import { QueuedMessages } from "./QueuedMessages";
+import { AttentionToast } from "./AttentionToast";
 import { AgentAvatar } from "./AgentAvatar";
 import { Lamp } from "../ui/Lamp";
 import {
@@ -199,29 +201,6 @@ export function AgentChat() {
       setMessages(r.messages);
       setHasMore(r.hasMore);
     }).catch(console.error);
-  }, [id]);
-
-  // Looking at an agent's chat IS the acknowledgement of a page it
-  // raised, so retract it — on open, and again on a slow tick while the
-  // tab stays visible so a page raised WHILE the operator is already
-  // reading doesn't leave a stale highlight waiting on the dashboard.
-  // The DELETE is idempotent and cheap, so it fires unconditionally
-  // rather than costing a GET to find out whether anything was set. The
-  // dashboard clears too when it is mounted; on narrow screens the
-  // detail route unmounts the list, which is why this exists at all.
-  useEffect(() => {
-    if (!id) return;
-    const retract = () => {
-      if (document.visibilityState !== "visible") return;
-      agentApi.clearAttention(id).catch(() => {});
-    };
-    retract();
-    const interval = setInterval(retract, 15000);
-    document.addEventListener("visibilitychange", retract);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", retract);
-    };
   }, [id]);
 
   // §3.7 device-switch: when the agent's runtime lives on a remote
@@ -679,7 +658,7 @@ export function AgentChat() {
     }).catch(console.error);
   }, [id]);
 
-  const { connected, sendMessage, abort } = useAgentWebSocket({
+  const { connected, sendMessage, abort, flushEvents } = useAgentWebSocket({
     agentId: id!,
     onEvent,
     onConnected: refreshTranscript,
@@ -689,6 +668,7 @@ export function AgentChat() {
   const handleAbort = useCallback(() => {
     // Commit partial content immediately so it survives even if the
     // server's "done" event is lost (e.g. WebSocket disconnect).
+    flushEvents();
     const text = liveStreamTextRef.current;
     const thinking = liveStreamThinkingRef.current;
     const tools = liveStreamToolsRef.current;
@@ -711,7 +691,7 @@ export function AgentChat() {
 
     resetStream();
     abort();
-  }, [abort, resetStream]);
+  }, [abort, flushEvents, resetStream]);
 
   // handleSteer injects the composer text into the currently running turn
   // instead of starting a new one. Renders optimistically like a normal
@@ -909,6 +889,11 @@ export function AgentChat() {
     [setInput],
   );
   const speech = useSpeechInput({ onFinal: appendTranscript });
+  const sttConfig = useSTTConfig();
+  const speechActive = speech.state === "listening" || speech.state === "connecting";
+  // Mic shows only when Settings has a voice-input provider in effect (one
+  // with an API key). Keep it while a session is live so it can be stopped.
+  const showMic = speech.supported && ((sttConfig != null && sttConfig.provider !== "off") || speechActive);
   const toggleVoice = useCallback(() => {
     if (speech.state === "listening" || speech.state === "connecting") speech.stop();
     else void speech.start();
@@ -1106,6 +1091,11 @@ export function AgentChat() {
           </svg>
         </button>
       </header>
+
+      {/* Zero-height anchor: the toast overlays the top of the transcript. */}
+      <div className="relative z-30 h-0 shrink-0">
+        <AttentionToast key={agent.id} agentId={agent.id} />
+      </div>
 
       {/* Messages */}
       {/* `relative`: absolutely positioned descendants must be clipped here,
@@ -1430,12 +1420,12 @@ export function AgentChat() {
         {queueError && <DismissibleError message={queueError} onDismiss={() => setQueueError(null)} />}
         {/* Upload error */}
         {uploadError && <DismissibleError message={uploadError} onDismiss={() => setUploadError(null)} />}
-        {/* Voice input error (e.g. missing xAI key → hint to Settings) */}
+        {/* Voice input error (e.g. missing STT key → hint to Settings) */}
         {speech.state === "error" && speech.error && (
           <DismissibleError
             message={
               /api key|not configured/i.test(speech.error)
-                ? t("chat.xaiKeyMissing")
+                ? t("chat.sttKeyMissing")
                 : speech.error
             }
             onDismiss={() => speech.stop()}
@@ -1480,7 +1470,7 @@ export function AgentChat() {
           </div>
           {/* Mic sits on the opposite side of the textarea from Attach —
               the two were adjacent on the left and easy to mis-tap. */}
-          {speech.supported && (
+          {showMic && (
             <MicButton
               listening={speech.state === "listening"}
               connecting={speech.state === "connecting"}

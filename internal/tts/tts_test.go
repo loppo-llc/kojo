@@ -87,8 +87,15 @@ func TestIsValidVoiceModel(t *testing.T) {
 	if IsValidVoice("") {
 		t.Errorf("empty voice should be invalid")
 	}
-	if IsValidVoice("Bogus") {
-		t.Errorf("Bogus should be invalid")
+	for _, v := range []string{"Leda", "achernar", "ja-jp-assistant-3", "voice_abc123def456", "voicekey_x.y-z"} {
+		if !IsValidVoice(v) {
+			t.Errorf("%q should be valid", v)
+		}
+	}
+	for _, v := range []string{"bad voice", "../etc", "a/b", "名前", strings.Repeat("a", 129)} {
+		if IsValidVoice(v) {
+			t.Errorf("%q should be invalid", v)
+		}
 	}
 	if !IsValidModel(DefaultModel) {
 		t.Errorf("DefaultModel should be valid")

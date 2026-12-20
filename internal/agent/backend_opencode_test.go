@@ -161,7 +161,7 @@ func TestBuildGeminiArgs(t *testing.T) {
 }
 
 func TestGeminiModelAndVariant(t *testing.T) {
-	for in, want := range map[string]string{"": GeminiDefaultModel, "flash": "gemini-3.8-flash", "gemini-3.8-flash": "gemini-3.8-flash", "gemini-4-argon": "gemini-4-argon", "gemini-4-carbon": "gemini-4-carbon", "gemini-4-hydrogen": "gemini-4-hydrogen", "gemini-4-neon": "gemini-4-neon", "custom-x": "custom-x"} {
+	for in, want := range map[string]string{"": GeminiDefaultModel, "flash": "gemini-3.8-flash", "gemini-3.8-flash": "gemini-3.8-flash", "gemini-4-argon": "gemini-4-argon", "gemini-4-carbon": "gemini-4-carbon", "gemini-4-hydrogen": "gemini-4-hydrogen", "gemini-4-neon": "gemini-4-neon", "gemini-helium": "gemini-helium", "custom-x": "custom-x"} {
 		if got := resolveGeminiModel(in); got != want {
 			t.Errorf("resolveGeminiModel(%q) = %q, want %q", in, got, want)
 		}
@@ -181,6 +181,10 @@ func TestGeminiModelAndVariant(t *testing.T) {
 		{"gemini-4-neon", "", "high"},
 		{"gemini-4-neon", "medium", "medium"},
 		{"gemini-4-neon", "xhigh", "high"},
+		{"gemini-helium", "", "high"},
+		{"gemini-helium", "low", "low"},
+		{"gemini-helium", "xhigh", "high"},
+		{"gemini-helium", "max", "high"},
 		{"gemini-4-argon", "max", "medium"},
 		{"flash", "low", "low"},
 		{"", "high", "high"},
@@ -232,6 +236,10 @@ func TestValidToolModelEffort_Gemini(t *testing.T) {
 		{"gemini-4-neon", "low", true},
 		{"gemini-4-neon", "high", true},
 		{"gemini-4-neon", "xhigh", false},
+		{"gemini-helium", "low", true},
+		{"gemini-helium", "high", true},
+		{"gemini-helium", "xhigh", false},
+		{"gemini-helium", "minimal", false},
 		{"gemini-4-carbon", "xhigh", false},
 		{"", "xhigh", false},
 	}
@@ -256,6 +264,9 @@ func TestValidToolModelEffort_Agy(t *testing.T) {
 		{"gemini-4-neon", "low", true},
 		{"gemini-4-neon", "xhigh", true},
 		{"gemini-4-neon", "max", false},
+		{"gemini-helium", "low", true},
+		{"gemini-helium", "xhigh", true},
+		{"gemini-helium", "max", false},
 		{"gemini-4-carbon", "xhigh", false},
 		{"gpt-oss-120b-medium", "low", false},
 		{"gpt-oss-120b-medium", "", true},
@@ -374,6 +385,10 @@ func TestBuildOpenCodeTurnConfig(t *testing.T) {
 	_, out = decodeOCConfig(t, buildOpenCodeTurnConfig(openCodeTurnConfig{model: "gemini-4-neon", variant: "high"}))
 	if model = jsonPath(out, "provider", "google", "models", "gemini-4-neon"); jsonPath(model, "variants", "xhigh") != nil || jsonPath(model, "variants", "high") == nil || jsonPath(model, "name") != "Gemini 4 Neon" {
 		t.Fatalf("neon model = %v", model)
+	}
+	_, out = decodeOCConfig(t, buildOpenCodeTurnConfig(openCodeTurnConfig{model: "gemini-helium", variant: "high"}))
+	if model = jsonPath(out, "provider", "google", "models", "gemini-helium"); jsonPath(model, "variants", "xhigh") != nil || jsonPath(model, "variants", "high") == nil || jsonPath(model, "name") != "Gemini Helium" {
+		t.Fatalf("helium model = %v", model)
 	}
 
 	// Custom maxOutputTokens and an undescribed model: no variants, no prompt.

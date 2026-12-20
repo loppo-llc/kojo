@@ -25,6 +25,7 @@ import (
 	"github.com/loppo-llc/kojo/internal/agent"
 	"github.com/loppo-llc/kojo/internal/auth"
 	"github.com/loppo-llc/kojo/internal/blob"
+	"github.com/loppo-llc/kojo/internal/cloudbackup"
 	"github.com/loppo-llc/kojo/internal/configdir"
 	"github.com/loppo-llc/kojo/internal/eventbus"
 	"github.com/loppo-llc/kojo/internal/extpkg"
@@ -95,6 +96,7 @@ type Server struct {
 	sessions            *session.Manager
 	agents              *agent.Manager
 	groupdms            *agent.GroupDMManager
+	threads             *agent.ThreadManager
 	external            *externalState
 	externalChat        *externalChatRouter
 	// extensions is the kojo extension-package registry (packages
@@ -363,6 +365,7 @@ type Server struct {
 	// swaps for GET/POST /api/v1/system/update. Nil (tests, unsupported
 	// wiring) degrades GET to {"supported":false} and POST to 501.
 	updateChecker *selfupdate.Checker
+	cloudBackup   *cloudbackup.Manager
 
 	// hubBinary* memoize the SHA-256 of the Hub executable advertised
 	// in hub-info and served by GET /api/v1/peers/binary. Guarded by
@@ -390,6 +393,7 @@ type Config struct {
 	NotifyManager  *notify.Manager
 	AgentManager   *agent.Manager
 	GroupDMManager *agent.GroupDMManager
+	ThreadManager  *agent.ThreadManager
 	// BlobStore is optional; when nil, /api/v1/blob/... routes are not
 	// registered. Phase 3 wires it in cmd/kojo/main.go.
 	BlobStore *blob.Store
@@ -488,6 +492,10 @@ type Config struct {
 	// (GET returns supported:false; POST returns 501). cmd/kojo always
 	// wires one so the API answers even when the periodic loop is off.
 	UpdateChecker *selfupdate.Checker
+
+	// CloudBackup manages encrypted restic snapshots of kojo's state and
+	// provider transcripts. Nil disables /api/v1/system/cloud-backup* (501).
+	CloudBackup *cloudbackup.Manager
 }
 
 func New(cfg Config) *Server {
@@ -537,6 +545,7 @@ func New(cfg Config) *Server {
 		sessions:             sessMgr,
 		agents:               cfg.AgentManager,
 		groupdms:             cfg.GroupDMManager,
+		threads:              cfg.ThreadManager,
 		files:                filebrowser.New(logger),
 		git:                  gitpkg.New(),
 		notify:               cfg.NotifyManager,
@@ -554,12 +563,16 @@ func New(cfg Config) *Server {
 		version:              cfg.Version,
 		repoDir:              cfg.RepoDir,
 		updateChecker:        cfg.UpdateChecker,
+		cloudBackup:          cfg.CloudBackup,
 		unsafePeer:           cfg.Unsafe,
 		externalChatRelays:   newExternalChatRelayRegistry(),
 		thumbPurgeDone:       make(chan struct{}),
 		ttsSweepDone:         make(chan struct{}),
 		chunkedAgentSyncs:    make(map[string]*chunkedSyncEntry),
 		chunkedSyncSweepDone: make(chan struct{}),
+	}
+	if s.agents != nil {
+		s.agents.SetModelSwitchContinuer(s.continueThreadAfterModelSwitch)
 	}
 	go s.runChunkedSyncSweeper()
 	// Queue-and-forward: drain anything left queued across a
@@ -588,9 +601,9 @@ func New(cfg Config) *Server {
 	// inbound-traffic terminus, not an agent host.
 	if s.agents != nil && !cfg.PeerOnly {
 		s.externalChat = newExternalChatRouter(s)
-		if s.groupdms != nil {
-			s.groupdms.SetOneShotRouter(s.externalChat.ChatOneShot)
-			s.groupdms.SetOneShotSteerRouter(s.externalChat.SteerOneShot)
+		if s.threads != nil {
+			s.threads.SetOneShotRouter(s.externalChat.ChatOneShot)
+			s.threads.SetOneShotSteerRouter(s.externalChat.SteerOneShot)
 		}
 	}
 
@@ -639,23 +652,23 @@ func New(cfg Config) *Server {
 		}
 	}
 
-	// Same push for a thread (single-agent group-DM room) turn: threads run
-	// through GroupDMManager's one-shot path, which never reaches
-	// OnChatDone. groupId lets the service worker open the thread itself.
-	if s.notify != nil && s.groupdms != nil && !cfg.PeerOnly {
-		s.groupdms.OnThreadReply = func(agentID, groupID string, msg *agent.GroupMessage) {
+	// Push notification for a completed side-thread turn: threads run through
+	// ThreadManager's one-shot path, which never reaches OnChatDone. threadId
+	// lets the service worker open the thread directly.
+	if s.notify != nil && s.threads != nil && !cfg.PeerOnly {
+		s.threads.OnThreadReply = func(agentID, threadID string, msg *agent.ThreadMessage) {
 			name := msg.AgentName
 			if name == "" {
 				name = agentID
 			}
 			var threadName string
-			if g, ok := s.groupdms.Get(groupID); ok {
-				threadName = g.Name
+			if th, ok := s.threads.Get(threadID); ok {
+				threadName = th.Name
 			}
 			s.notify.Send(fitPushPayload(map[string]any{
 				"type":       "agent_chat_done",
 				"agentId":    agentID,
-				"groupId":    groupID,
+				"threadId":   threadID,
 				"name":       truncateUTF8(name, 80),
 				"threadName": truncateUTF8(threadName, 40),
 				"preview":    truncateUTF8(msg.Content, 200),
@@ -811,6 +824,9 @@ func (s *Server) registerRoutes(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("POST /api/v1/system/rebuild", s.handleSystemRebuild)
 	mux.HandleFunc("GET /api/v1/system/update", s.handleSystemUpdateStatus)
 	mux.HandleFunc("POST /api/v1/system/update", s.handleSystemUpdate)
+	mux.HandleFunc("GET /api/v1/system/cloud-backup", s.handleCloudBackupStatus)
+	mux.HandleFunc("PUT /api/v1/system/cloud-backup", s.handleCloudBackupUpdate)
+	mux.HandleFunc("POST /api/v1/system/cloud-backup/run", s.handleCloudBackupRun)
 	mux.HandleFunc("GET /api/v1/sessions", s.handleListSessions)
 	mux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)
 	mux.HandleFunc("GET /api/v1/sessions/{id}", s.handleGetSession)
@@ -868,6 +884,9 @@ func (s *Server) registerRoutes(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("DELETE /api/v1/external-agents/{id}", s.handleDeleteExternalAgent)
 	mux.HandleFunc("POST /api/v1/external-agents/{id}/pairing-code", s.handleExternalPairingCode)
 	mux.HandleFunc("POST /api/v1/external-agents/{id}/revoke", s.handleRevokeExternalAgent)
+	mux.HandleFunc("PUT /api/v1/external-agents/{id}/push", s.handlePutExternalPush)
+	mux.HandleFunc("DELETE /api/v1/external-agents/{id}/push", s.handleDeleteExternalPush)
+	mux.HandleFunc("POST /api/v1/external-agents/{id}/push/test", s.handleTestExternalPush)
 	mux.HandleFunc("PUT /api/v1/groupdms/{id}/external-trust", s.handleSetGroupExternalTrust)
 	mux.HandleFunc("GET /api/v1/external-nodes", s.handleListExternalNodes)
 	mux.HandleFunc("DELETE /api/v1/external-nodes/{node}", s.handleDeleteExternalNode)
@@ -896,6 +915,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("POST /api/v1/agents/{id}/ext-chat/background-stop", s.handleExtensionChatBackgroundStop)
 	mux.HandleFunc("POST /api/v1/agents/{id}/ext-chat/background-cancel", s.handleExtensionChatBackgroundCancel)
 	mux.HandleFunc("POST /api/v1/agents/{id}/ext-chat/handoff-ack", s.handleExtensionChatHandoffAck)
+	mux.HandleFunc("GET /api/v1/agents/{id}/model-switch", s.handleGetAgentModelSwitch)
+	mux.HandleFunc("POST /api/v1/agents/{id}/model-switch", s.handleAgentModelSwitch)
 	mux.HandleFunc("GET /api/v1/agents/{id}/ext-chat/events", s.handleExtensionChatEvents)
 	// UI languages contributed by extensions. Separate from
 	// /api/v1/extensions because they are a property of the browser
@@ -1154,11 +1175,12 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/agents/{id}/queued-messages/{qid}", s.handleCancelQueuedAgentMessage)
 	mux.HandleFunc("POST /api/v1/agents/{id}/steer", s.handleSteerAgent)
 	mux.HandleFunc("POST /api/v1/agents/{id}/answer", s.handleAnswerAgentQuestion)
-	// Agent-raised, non-blocking "look at me" page. POST raises (with an
-	// optional one-line reason), DELETE clears — the web UI clears
-	// whenever the operator has the agent's chat open.
 	mux.HandleFunc("GET /api/v1/agents/{id}/attach-cache", s.handleGetAgentAttachCache)
 	mux.HandleFunc("DELETE /api/v1/agents/{id}/attach-cache", s.handleDeleteAgentAttachCache)
+	// Agent-raised, non-blocking "look at me" page. POST raises (with an
+	// optional one-line reason), GET feeds the chat toast, DELETE clears
+	// (the operator dismissing the toast, or the agent retracting it).
+	mux.HandleFunc("GET /api/v1/agents/{id}/attention", s.handleGetAgentAttention)
 	mux.HandleFunc("POST /api/v1/agents/{id}/attention", s.handleRaiseAgentAttention)
 	mux.HandleFunc("DELETE /api/v1/agents/{id}/attention", s.handleClearAgentAttention)
 	mux.HandleFunc("PATCH /api/v1/agents/{id}/messages/{msgId}", s.handleUpdateMessage)
@@ -1233,13 +1255,19 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	// Text-to-speech
 	mux.HandleFunc("GET /api/v1/tts/capability", s.handleTTSCapability)
 	mux.HandleFunc("POST /api/v1/tts/preview", s.handleTTSPreview)
+	mux.HandleFunc("GET /api/v1/tts/voices", s.handleTTSVoicesList)
+	mux.HandleFunc("POST /api/v1/tts/voices/design", s.handleTTSVoiceDesign)
+	mux.HandleFunc("DELETE /api/v1/tts/voices/{voiceId}", s.handleTTSVoiceDelete)
 	mux.HandleFunc("POST /api/v1/agents/{id}/tts/synthesize", s.handleTTSSynthesize)
 	mux.HandleFunc("GET /api/v1/tts/audio/{file}", s.handleTTSAudio)
 	mux.HandleFunc("HEAD /api/v1/tts/audio/{file}", s.handleTTSAudio)
 
-	// Speech-to-text: mint a short-lived ephemeral token for the browser
-	// to open the xAI streaming STT WebSocket directly (owner-only).
+	// Speech-to-text: global provider selection (off / xAI / Gemini) and a
+	// short-lived ephemeral token so the browser can open the provider's
+	// streaming STT WebSocket directly (owner-only).
 	mux.HandleFunc("POST /api/v1/stt/token", s.handleSTTToken)
+	mux.HandleFunc("GET /api/v1/stt/config", s.handleGetSTTConfig)
+	mux.HandleFunc("PUT /api/v1/stt/config", s.handleSetSTTConfig)
 
 	// Tasks
 	mux.HandleFunc("GET /api/v1/agents/{id}/tasks", s.handleListTasks)
@@ -1252,9 +1280,6 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/agents/{id}/background-sessions", s.handleListBackgroundSessions)
 	mux.HandleFunc("DELETE /api/v1/agents/{id}/background-sessions/{key}", s.handleStopBackgroundSession)
 	mux.HandleFunc("DELETE /api/v1/agents/{id}/background-sessions/{key}/tasks/{taskId}", s.handleStopBackgroundTask)
-
-	// Pre-compaction summary (called by Claude Code's PreCompact hook)
-	mux.HandleFunc("POST /api/v1/agents/{id}/pre-compact", s.handlePreCompact)
 
 	// Session reset (CLI session only, keeps conversation history)
 	mux.HandleFunc("POST /api/v1/agents/{id}/reset-session", s.handleResetSession)
@@ -1281,21 +1306,40 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("PATCH /api/v1/groupdms/{id}/members/{agentId}", s.handleSetGroupMemberSettings)
 		mux.HandleFunc("DELETE /api/v1/groupdms/{id}/members/{agentId}", s.handleLeaveGroup)
 		mux.HandleFunc("GET /api/v1/groupdms/{id}/messages", s.handleGetGroupMessages)
-		mux.HandleFunc("GET /api/v1/groupdms/{id}/live", s.handleGetGroupDMLive)
 		mux.HandleFunc("DELETE /api/v1/groupdms/{id}/messages", s.handleClearGroupMessages)
 		mux.HandleFunc("POST /api/v1/groupdms/{id}/messages", s.handlePostGroupMessage)
 		mux.HandleFunc("POST /api/v1/groupdms/{id}/user-messages", s.handlePostGroupUserMessage)
-		mux.HandleFunc("POST /api/v1/groupdms/{id}/messages/{msgId}/rewind", s.handleRewindGroupDMMessage)
-		mux.HandleFunc("POST /api/v1/groupdms/{id}/steer", s.handleSteerGroupDM)
-		mux.HandleFunc("POST /api/v1/groupdms/{id}/stop", s.handleStopGroupDMTurn)
 		mux.HandleFunc("GET /api/v1/groupdms/{id}/unread", s.handleGetGroupUnread)
 		mux.HandleFunc("POST /api/v1/groupdms/{id}/read", s.handleMarkGroupRead)
 		mux.HandleFunc("GET /api/v1/groupdms/{id}/dead-letters", s.handleGetGroupDeadLetters)
 		mux.HandleFunc("POST /api/v1/dms", s.handleFindOrCreateDM)
-		mux.HandleFunc("POST /api/v1/threads", s.handleCreateThread)
 		mux.HandleFunc("GET /api/v1/agents/{id}/groups", s.handleListAgentGroups)
 	}
+	if s.threads != nil {
+		mux.HandleFunc("GET /api/v1/threads", s.handleListThreads)
+		mux.HandleFunc("POST /api/v1/threads", s.handleCreateThread)
+		mux.HandleFunc("GET /api/v1/threads/{id}", s.handleGetThread)
+		mux.HandleFunc("PATCH /api/v1/threads/{id}", s.handleRenameThread)
+		mux.HandleFunc("DELETE /api/v1/threads/{id}", s.handleDeleteThread)
+		mux.HandleFunc("GET /api/v1/threads/{id}/messages", s.handleGetThreadMessages)
+		mux.HandleFunc("DELETE /api/v1/threads/{id}/messages", s.handleClearThreadMessages)
+		mux.HandleFunc("POST /api/v1/threads/{id}/messages", s.handlePostThreadMessage)
+		mux.HandleFunc("POST /api/v1/threads/{id}/messages/{msgId}/rewind", s.handleRewindThreadMessage)
+		mux.HandleFunc("GET /api/v1/threads/{id}/live", s.handleGetThreadLive)
+		mux.HandleFunc("POST /api/v1/threads/{id}/steer", s.handleSteerThread)
+		mux.HandleFunc("POST /api/v1/threads/{id}/stop", s.handleStopThreadTurn)
+		mux.HandleFunc("GET /api/v1/threads/{id}/unread", s.handleGetThreadUnread)
+		mux.HandleFunc("POST /api/v1/threads/{id}/read", s.handleMarkThreadRead)
+	}
 }
+
+// htmlCacheControl keeps index.html out of the browser's cache altogether.
+// no-cache is not enough: going back, or restoring a tab the browser had
+// discarded, reuses a stored page without revalidating it. That runs the
+// bundle of an older kojo, and the UI then asks for a reload although the
+// server was not updated. Every route stores its own copy of the page, so
+// reloading one does not fix the others.
+const htmlCacheControl = "no-store"
 
 func (s *Server) registerStaticFiles(mux *http.ServeMux, staticFS fs.FS) {
 	fileServer := http.FileServer(http.FS(staticFS))
@@ -1311,6 +1355,8 @@ func (s *Server) registerStaticFiles(mux *http.ServeMux, staticFS fs.FS) {
 		if _, err := fs.Stat(staticFS, path); err == nil {
 			if strings.HasPrefix(r.URL.Path, "/assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if path == "index.html" {
+				w.Header().Set("Cache-Control", htmlCacheControl)
 			} else {
 				w.Header().Set("Cache-Control", "no-cache")
 			}
@@ -1324,7 +1370,7 @@ func (s *Server) registerStaticFiles(mux *http.ServeMux, staticFS fs.FS) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", htmlCacheControl)
 		if gzCache.serve(w, r, "index.html") {
 			return
 		}

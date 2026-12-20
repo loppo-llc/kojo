@@ -208,10 +208,6 @@ export interface AgentInfo {
   // injection is enabled — the common case, so the server omits the
   // field entirely rather than sending an empty array on most agents.
   disabledInjections?: string[];
-  // autoEffort gates the per-turn dynamic effort classifier. Absent =
-  // enabled (the feature is opt-out); the configured effort acts as the
-  // ceiling/fallback while enabled. claude / grok tools only.
-  autoEffort?: boolean;
   // codexApps gates the codex CLI "apps" feature (ChatGPT connectors).
   // Absent = per-tool default: on for codex, off for custom-codex.
   // codex / custom-codex tools only.
@@ -233,7 +229,7 @@ export interface AgentInfo {
   // attention is a runtime-only flag the agent raises for itself via
   // POST /agents/{id}/attention — the non-blocking counterpart to
   // awaitingAnswer. The turn keeps running; the dashboard just highlights
-  // the row until the operator opens the chat (which clears it).
+  // the row until the operator dismisses the toast in the chat.
   attention?: boolean;
   // attentionReason is the optional one-line note supplied with the
   // raise, rendered next to the highlight. Empty when the agent paged
@@ -260,9 +256,15 @@ export function isTurnErrorPreview(m?: { role: string; content: string }): boole
   return !!m && m.role === "system" && m.content.startsWith(TURN_ERROR_PREFIX);
 }
 
-// CONTEXT_INJECTION_KEYS mirrors the server-side allowlist for
-// disabledInjections. Unknown keys are rejected by the server with 400,
-// so this list must stay in sync with the backend's validation.
+// AttentionState is the outstanding page of one agent. `at` (unix millis)
+// identifies it; `cleared` is only meaningful on DELETE.
+export interface AttentionState {
+  attention: boolean;
+  reason?: string;
+  at?: number;
+  cleared: boolean;
+}
+
 // AttachCacheResult is returned by both getAttachCache and clearAttachCache.
 // On GET, `deleted` is the number of blobs currently held (nothing has been
 // deleted yet) and `bytes` their total size; on DELETE both describe what the
@@ -273,6 +275,11 @@ export interface AttachCacheResult {
   failed?: number;
 }
 
+// CONTEXT_INJECTION_KEYS mirrors the server-side allowlist for
+// disabledInjections. Unknown keys are rejected by the server with 400,
+// so this list must stay in sync with the backend's validation.
+// Exception: the server also accepts the retired "model_switch_info" as a
+// no-op for agents that stored it; it has no toggle here.
 export const CONTEXT_INJECTION_KEYS = [
   "user_context",
   "memory_md",
@@ -281,7 +288,6 @@ export const CONTEXT_INJECTION_KEYS = [
   "todo_api",
   "attachments",
   "status",
-  "diary_notes",
   "memory_search",
   "recent_conversation",
   "persona_anchor",
@@ -364,7 +370,6 @@ export interface AgentUpdateParams extends Partial<AgentConfig> {
   responseLanguage?: string;
   tts?: TTSConfig | null;
   disabledInjections?: string[];
-  autoEffort?: boolean;
   codexApps?: boolean;
   // gemini only; 0 resets to the default (65536).
   maxOutputTokens?: number;
@@ -907,18 +912,20 @@ export const agentApi = {
   // agent normally calls this itself over HTTP; the UI ships it for
   // completeness/tests. Non-blocking — nothing waits on the operator.
   raiseAttention: (agentId: string, reason = "") =>
-    post<{ attention: boolean; reason?: string; at?: number }>(
+    post<AttentionState>(
       `/api/v1/agents/${agentId}/attention`,
       { reason },
     ),
 
-  // clearAttention retracts the page. Idempotent — the chat view calls
-  // it on every open, so "nothing was set" is the normal outcome and is
-  // reported as cleared=false rather than an error.
-  clearAttention: (agentId: string) =>
-    del<{ attention: boolean; cleared?: boolean }>(
-      `/api/v1/agents/${agentId}/attention`,
-    ),
+  // getAttention reads the outstanding page for the chat toast. For an
+  // agent on another device the hub proxies this to the holder.
+  getAttention: (agentId: string) =>
+    get<AttentionState>(`/api/v1/agents/${agentId}/attention`),
+
+  // clearAttention dismisses the page raised at `at`. If a newer page
+  // replaced it, that one stays up and is returned.
+  clearAttention: (agentId: string, at: number) =>
+    del<AttentionState>(`/api/v1/agents/${agentId}/attention?at=${at}`),
 
   // Dismisses the latest transfer-loss notice. A later transfer that skips
   // files writes a fresh notice, so this is an acknowledgement rather than a
@@ -1136,10 +1143,13 @@ export const agentApi = {
   },
 
   stt: {
-    // Mint a short-lived ephemeral token for the browser to open the xAI
-    // streaming Speech-to-Text WebSocket directly.
-    token: () =>
-      post<{ token: string; expiresAt: number; wsBaseUrl: string }>(`/api/v1/stt/token`, {}),
+    // Mint a short-lived ephemeral token for the browser to open the
+    // effective provider's streaming Speech-to-Text WebSocket directly.
+    // `language` (BCP-47) is locked into Gemini tokens; xAI ignores it.
+    token: (language?: string) =>
+      post<STTTokenResponse>(`/api/v1/stt/token`, language ? { language } : {}),
+    getConfig: () => get<STTConfig>(`/api/v1/stt/config`),
+    setConfig: (provider: STTProvider) => put<STTConfig>(`/api/v1/stt/config`, { provider }),
   },
 
   embeddingModel: {
@@ -1150,3 +1160,22 @@ export const agentApi = {
   },
 
 };
+
+export type STTProvider = "off" | "xai" | "gemini";
+
+/** Effective global voice-input provider and which providers have a key. */
+export interface STTConfig {
+  provider: STTProvider;
+  available: { xai: boolean; gemini: boolean };
+}
+
+export interface STTTokenResponse {
+  provider: Exclude<STTProvider, "off">;
+  token: string;
+  expiresAt: number;
+  wsBaseUrl: string;
+  /** Gemini only: Live API model for the setup message. */
+  model?: string;
+  /** Gemini only: language locked into the token ("" / absent = auto). */
+  language?: string;
+}

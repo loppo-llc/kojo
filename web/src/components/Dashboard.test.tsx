@@ -1,32 +1,39 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { Dashboard } from "./Dashboard";
+import { setSafety } from "../lib/safety";
 
 const mocks = vi.hoisted(() => ({
   groupList: vi.fn(),
   unread: vi.fn(),
   openDM: vi.fn(),
-  createThread: vi.fn(),
+  threadList: vi.fn(),
+  threadUnread: vi.fn(),
+  threadCreate: vi.fn(),
   agentList: vi.fn(),
   clearAttention: vi.fn(),
   sessionsList: vi.fn(),
   peersList: vi.fn(),
 }));
 
-vi.mock("../lib/groupdmApi", async (importOriginal) => ({
-  // The real classifier, not a copy of it — the Threads / Group DMs split is
-  // what this suite asserts on, and a stub would keep passing after the real
-  // rule regressed.
-  isThreadRoom: (await importOriginal<typeof import("../lib/groupdmApi")>()).isThreadRoom,
+vi.mock("../lib/groupdmApi", () => ({
   groupdmApi: {
     list: mocks.groupList,
     unread: mocks.unread,
     openDM: mocks.openDM,
-    createThread: mocks.createThread,
     create: vi.fn(),
   },
   getLastRead: vi.fn((roomId: string) => (roomId === "g1" ? "m9" : null)),
+}));
+
+vi.mock("../lib/threadApi", () => ({
+  threadApi: {
+    list: mocks.threadList,
+    unread: mocks.threadUnread,
+    create: mocks.threadCreate,
+  },
+  getThreadLastRead: vi.fn((threadId: string) => (threadId === "th_1" ? "tm_1" : null)),
 }));
 
 vi.mock("../lib/api", () => ({
@@ -78,6 +85,8 @@ function renderDashboard(initialPath = "/", variant: "page" | "sidebar" = "page"
     [
       { path: "/", element: <Dashboard variant={variant} /> },
       { path: "/agents/:id", element: <Dashboard variant={variant} /> },
+      { path: "/threads/new", element: <div>draft thread page</div> },
+      { path: "/threads/:id", element: <Dashboard variant={variant} /> },
       { path: "/groupdms/:id", element: <div>room page</div> },
     ],
     { initialEntries: [initialPath] },
@@ -100,30 +109,41 @@ beforeEach(() => {
   ]);
   mocks.groupList.mockResolvedValue([
     room({ id: "g1", name: "Team" }),
-    room({
-      id: "d1",
-      name: "Alice",
-      kind: "dm",
-      members: [{ agentId: "ag_a", agentName: "Alice" }],
-    }),
   ]);
   mocks.unread.mockImplementation((id: string) =>
     Promise.resolve(
-      id === "d1"
+      id === "g1"
         ? { count: 3, mentionsUser: true, hasMore: false }
         : { count: 0, mentionsUser: false, hasMore: false },
     ),
   );
-  mocks.openDM.mockResolvedValue(room({ id: "d1", name: "Alice", kind: "dm" }));
-  mocks.clearAttention.mockResolvedValue({ attention: false, cleared: true });
-  mocks.createThread.mockResolvedValue(
-    room({
-      id: "t1",
-      name: "Alice",
-      kind: "thread",
-      members: [{ agentId: "ag_a", agentName: "Alice" }],
-    }),
+  mocks.threadList.mockResolvedValue([
+    {
+      id: "th_1",
+      agentId: "ag_a",
+      agentName: "Alice",
+      name: "Duct DIY",
+      sessionKey: "thread:th_1",
+      createdAt: "2026-06-15T00:00:00Z",
+      updatedAt: "2026-06-15T01:00:00Z",
+    },
+  ]);
+  mocks.threadUnread.mockImplementation((id: string) =>
+    Promise.resolve(
+      id === "th_1" ? { count: 2, hasMore: false } : { count: 0, hasMore: false },
+    ),
   );
+  mocks.openDM.mockResolvedValue(room({ id: "d1", name: "Alice, Bob", kind: "dm" }));
+  mocks.clearAttention.mockResolvedValue({ attention: false, cleared: true });
+  mocks.threadCreate.mockResolvedValue({
+    id: "th_new",
+    agentId: "ag_a",
+    agentName: "Alice",
+    name: "無題のスレッド",
+    sessionKey: "thread:th_new",
+    createdAt: "2026-06-15T00:00:00Z",
+    updatedAt: "2026-06-15T00:00:00Z",
+  });
 });
 
 afterEach(() => {
@@ -170,16 +190,10 @@ describe("Dashboard agent effort", () => {
     expect(screen.queryByText("gpt-6-astra")).not.toBeInTheDocument();
   });
 
-  it.each(["claude", "grok"])("explains the configured ceiling/fallback for automatic %s effort", async (tool) => {
+  it.each(["claude", "grok"])("shows configured effort for %s", async (tool) => {
     setAgent({ tool, model: tool === "claude" ? "opus" : "grok-4.6", effort: "high" });
     renderDashboard();
-    expect(await screen.findByTitle(/Configured effort: high — Pick per-turn effort automatically/)).toHaveTextContent("high");
-  });
-
-  it("does not describe fixed effort as automatic", async () => {
-    setAgent({ tool: "claude", model: "opus", effort: "max", autoEffort: false });
-    renderDashboard();
-    expect(await screen.findByTitle("Configured effort: max")).toHaveTextContent("max");
+    expect(await screen.findByTitle("Configured effort: high")).toHaveTextContent("high");
   });
 
   it.each(["custom-claude", "custom-codex", "custom-bare"])("does not show unused effort for %s", async (tool) => {
@@ -191,24 +205,62 @@ describe("Dashboard agent effort", () => {
   });
 });
 
-describe("Dashboard room list", () => {
-  it("splits dm rooms into a Threads section separate from Group DMs", async () => {
-    renderDashboard();
-    expect(await screen.findByText("Threads · 1")).toBeInTheDocument();
+describe("Dashboard room list & nested threads", () => {
+  it("renders threads nested under their owning agent without a separate Threads section", async () => {
+    const router = renderDashboard();
+    const threadRow = await screen.findByText("Duct DIY");
+    expect(threadRow).toBeInTheDocument();
+    expect(screen.queryByText(/^Threads ·/)).not.toBeInTheDocument();
     expect(screen.getByText("Group DMs · 1")).toBeInTheDocument();
+    // Clicking a nested thread navigates to /threads/:id.
+    fireEvent.click(threadRow);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/threads/th_1"));
   });
 
-  // Regression: an agent↔agent 1:1 DM is kind "dm" with TWO members, and
-  // splitting on kind alone filed it under Threads.
-  it("keeps a two-member dm room under Group DMs, not Threads", async () => {
+  it("completely collapses and expands an agent's thread list", async () => {
+    mocks.threadList.mockResolvedValue([
+      {
+        id: "th_1",
+        agentId: "ag_a",
+        agentName: "Alice",
+        name: "Thread Alpha",
+        sessionKey: "thread:th_1",
+        createdAt: "2026-06-15T00:00:00Z",
+        updatedAt: "2026-06-15T02:00:00Z",
+      },
+      {
+        id: "th_2",
+        agentId: "ag_a",
+        agentName: "Alice",
+        name: "Thread Beta",
+        sessionKey: "thread:th_2",
+        createdAt: "2026-06-15T00:00:00Z",
+        updatedAt: "2026-06-15T01:00:00Z",
+      },
+    ]);
+    renderDashboard();
+    expect(await screen.findByText("Thread Alpha")).toBeInTheDocument();
+    expect(screen.getByText("Thread Beta")).toBeInTheDocument();
+
+    const toggle = screen.getByRole("button", { name: "Collapse threads for Alice (2)" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(toggle);
+
+    // Completely collapsed: neither thread row is rendered.
+    expect(screen.queryByText("Thread Alpha")).not.toBeInTheDocument();
+    expect(screen.queryByText("Thread Beta")).not.toBeInTheDocument();
+
+    const expandToggle = screen.getByRole("button", { name: "Expand threads for Alice (2)" });
+    expect(expandToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(expandToggle);
+
+    expect(await screen.findByText("Thread Alpha")).toBeInTheDocument();
+    expect(screen.getByText("Thread Beta")).toBeInTheDocument();
+  });
+
+  it("keeps a two-member dm room under Group DMs", async () => {
     mocks.groupList.mockResolvedValue([
       room({ id: "g1", name: "Team" }),
-      room({
-        id: "t1",
-        name: "Alice",
-        kind: "thread",
-        members: [{ agentId: "ag_a", agentName: "Alice" }],
-      }),
       room({
         id: "d2",
         name: "Alice, Bob",
@@ -220,8 +272,7 @@ describe("Dashboard room list", () => {
       }),
     ]);
     renderDashboard();
-    expect(await screen.findByText("Threads · 1")).toBeInTheDocument();
-    expect(screen.getByText("Group DMs · 2")).toBeInTheDocument();
+    expect(await screen.findByText("Group DMs · 2")).toBeInTheDocument();
   });
 
   it("aborts a pending peer session list on unmount", async () => {
@@ -241,23 +292,21 @@ describe("Dashboard room list", () => {
     expect(peerSignal!.aborted).toBe(true);
   });
 
-  it("renders unread and mention badges from the unread endpoint", async () => {
+  it("renders unread and mention badges for rooms and threads", async () => {
     renderDashboard();
     expect(await screen.findByLabelText("3 unread")).toBeInTheDocument();
     expect(screen.getByLabelText("Mentions you")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(mocks.unread).toHaveBeenCalledWith("g1", "m9"),
-    );
-    expect(mocks.unread).toHaveBeenCalledWith("d1", null);
+    expect(await screen.findByLabelText("2 unread")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.unread).toHaveBeenCalledWith("g1", "m9"));
+    await waitFor(() => expect(mocks.threadUnread).toHaveBeenCalledWith("th_1", "tm_1"));
   });
 
-  it("navigates to a draft thread without creating the room (lazy creation)", async () => {
+  it("navigates to a draft thread at /threads/new without creating it (lazy creation)", async () => {
     const router = renderDashboard();
     fireEvent.click(await screen.findByLabelText("New thread with Alice"));
-    // Lazy: the button must NOT create a room — it only opens the draft route.
-    await waitFor(() => expect(router.state.location.pathname).toBe("/groupdms/new"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/threads/new"));
     expect(router.state.location.search).toBe("?agent=ag_a");
-    expect(mocks.createThread).not.toHaveBeenCalled();
+    expect(mocks.threadCreate).not.toHaveBeenCalled();
   });
 });
 
@@ -376,23 +425,49 @@ describe("Dashboard agent attention", () => {
     expect(names).toEqual(["Asking", "Paged", "Busy", "Idle"]);
   });
 
-  it("clears the page when the operator is looking at that agent's chat", async () => {
+  it("keeps the badge while the agent's chat is open", async () => {
     mocks.agentList.mockResolvedValue([
       agent({ id: "ag_page", name: "Paged", attention: true, attentionReason: "見て" }),
     ]);
     renderDashboard("/agents/ag_page");
-    await waitFor(() => expect(mocks.clearAttention).toHaveBeenCalledWith("ag_page"));
-    // Optimistic local clear: the badge disappears without waiting for a poll.
-    await waitFor(() => expect(screen.queryByText("Wants you")).not.toBeInTheDocument());
-  });
-
-  it("does not clear a page for an agent the operator is not viewing", async () => {
-    mocks.agentList.mockResolvedValue([
-      agent({ id: "ag_page", name: "Paged", attention: true }),
-      agent({ id: "ag_open", name: "Open" }),
-    ]);
-    renderDashboard("/agents/ag_open");
-    await screen.findByText("Wants you");
+    expect(await screen.findByText("Wants you")).toBeInTheDocument();
     expect(mocks.clearAttention).not.toHaveBeenCalled();
+  });
+});
+
+describe("Dashboard safety", () => {
+  afterEach(() => setSafety({ enabled: false, allowedAgentIds: [], ngWords: "" }));
+
+  it("lists only allowed agents and rooms made up of them", async () => {
+    mocks.agentList.mockResolvedValue(
+      [["ag_a", "Alice"], ["ag_b", "Bob"], ["ag_c", "Carol"]].map(([id, name]) => ({
+        id,
+        name,
+        tool: "claude",
+        createdAt: "2026-06-15T00:00:00Z",
+        updatedAt: "2026-06-15T00:00:00Z",
+      })),
+    );
+    mocks.groupList.mockResolvedValue([
+      room({ id: "g1", name: "Open room" }),
+      room({
+        id: "g2",
+        name: "Hidden room",
+        members: [
+          { agentId: "ag_a", agentName: "Alice" },
+          { agentId: "ag_c", agentName: "Carol" },
+        ],
+      }),
+    ]);
+    setSafety({ enabled: true, allowedAgentIds: ["ag_a", "ag_b"] });
+    renderDashboard();
+    expect(await screen.findByText("Open room")).toBeInTheDocument();
+    expect((await screen.findAllByText("Bob")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Hidden room")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Carol/)).not.toBeInTheDocument();
+
+    act(() => setSafety({ enabled: false }));
+    expect(screen.getByText("Hidden room")).toBeInTheDocument();
+    expect(screen.getAllByText(/Carol/).length).toBeGreaterThan(0);
   });
 });

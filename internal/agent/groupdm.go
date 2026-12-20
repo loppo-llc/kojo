@@ -118,16 +118,7 @@ type GroupDMKind string
 const (
 	GroupDMKindGroup GroupDMKind = "group"
 	GroupDMKindDM    GroupDMKind = "dm"
-	// GroupDMKindThread is a parallel human↔agent thread room. Unlike a
-	// single-agent "dm" it is always created fresh (no member-set dedup) so
-	// an agent can have many independent threads at once. Behaves like a
-	// single-agent dm for the thread-turn / archive / UI paths.
-	GroupDMKindThread GroupDMKind = "thread"
 )
-
-// DefaultThreadName is the placeholder title a new thread room carries until
-// its first agent reply auto-titles it (see maybeAutoTitleThread).
-const DefaultThreadName = "無題のスレッド"
 
 // GroupMember is a participant in a group DM.
 //

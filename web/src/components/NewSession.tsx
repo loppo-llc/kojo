@@ -22,8 +22,8 @@ export function NewSession() {
   const [tool, setTool] = useState("claude");
   const [model, setModel] = useState("");
   // Per-session effort. "" = CLI default. Unlike agent settings this may
-  // include "ultra" for codex models that advertise it (see
-  // sessionEffortLevelsForModel) — ultra is a session-scoped choice only.
+  // include "ultra" / "persistent" for codex models that advertise them (see
+  // sessionEffortLevelsForModel) — both are session-scoped choices only.
   const [effort, setEffort] = useState("");
   const [workDir, setWorkDir] = useState("");
   const [args, setArgs] = useState("");
@@ -303,8 +303,8 @@ export function NewSession() {
 
             {/* Effort (explicit model only — with the CLI-default model the
                 valid ladder is unknowable, so both stay CLI default). May
-                include "ultra" for codex models that advertise it; ultra is
-                intentionally NOT offered in agent settings. */}
+                include "ultra" / "persistent" for codex models that advertise
+                them; both are intentionally NOT offered in agent settings. */}
             {model && supportsEffort(tool) && sessionEffortLevelsForModel(model, tool).length > 0 && (
               <Field label={t("field.effort")}>
                 <Select value={effort} onChange={(e) => setEffort(e.target.value)} mono>

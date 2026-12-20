@@ -61,6 +61,14 @@ const (
 	// (scrolled out / one-shot transcript) and dropped so it can't retry
 	// forever.
 	subagentMaxAttachRetries = 20
+
+	// subagentStaleAge is how long before the tailer's start output must have
+	// been written for its owning message to be past the persist window above.
+	// Such output gets a single attach attempt: an old session can hold
+	// hundreds of child files, most with owners long out of reach, and
+	// retrying each on every tick keeps a core busy for as long as the window
+	// lasts.
+	subagentStaleAge = 10 * time.Minute
 )
 
 // subagentActivity is one batch of newly-observed background-subagent output
@@ -91,6 +99,7 @@ type subagentTranscriptLine struct {
 	APIErrorCode            json.RawMessage `json:"error"`
 	Type                    string          `json:"type"`
 	UUID                    string          `json:"uuid"`
+	Timestamp               string          `json:"timestamp"`
 	IsSidechain             bool            `json:"isSidechain"`
 	Message                 struct {
 		Content []claudeContentBlock `json:"content"`
@@ -120,13 +129,15 @@ func readSubagentMeta(metaPath string) string {
 // idx-derived stable ids let text bubbles de-dupe by id on re-scan, so the
 // merge stays idempotent across a process restart that re-reads from offset 0.
 //
-// Returns (nil, nil) for lines that carry no renderable content (summaries,
-// bookkeeping, unparseable JSON).
-func subagentEventsFromLine(line []byte, parentToolUseID string, loggers ...*slog.Logger) (events []ChatEvent, children []ToolUse) {
+// Returns no events or children for lines that carry no renderable content
+// (summaries, bookkeeping, unparseable JSON). at is when the line was written,
+// zero if it doesn't say.
+func subagentEventsFromLine(line []byte, parentToolUseID string, loggers ...*slog.Logger) (events []ChatEvent, children []ToolUse, at time.Time) {
 	var entry subagentTranscriptLine
 	if err := json.Unmarshal(line, &entry); err != nil {
-		return nil, nil
+		return nil, nil, at
 	}
+	at, _ = time.Parse(time.RFC3339, entry.Timestamp)
 	switch entry.Type {
 	case "assistant":
 		if entry.IsAPIErrorMessage || entry.IsStreamAPIErrorMessage {
@@ -143,7 +154,7 @@ func subagentEventsFromLine(line []byte, parentToolUseID string, loggers ...*slo
 					"request_id", d.RequestID, "message_id", d.MessageID,
 					"detail", d.Detail, "parent_tool_use_id", parentToolUseID)
 			}
-			return nil, nil // original JSONL + diagnostic log, not child prose
+			return nil, nil, at // original JSONL + diagnostic log, not child prose
 		}
 		for i, block := range entry.Message.Content {
 			switch block.Type {
@@ -194,7 +205,7 @@ func subagentEventsFromLine(line []byte, parentToolUseID string, loggers ...*slo
 			children = append(children, ToolUse{ID: block.ToolUseID, Output: output})
 		}
 	}
-	return events, children
+	return events, children, at
 }
 
 // textBubbleID derives a stable child id for a subagent text block so re-scans
@@ -328,6 +339,7 @@ type subagentTailer struct {
 	sessionIDFn func() string
 	emit        subagentActivityFunc
 	interval    time.Duration
+	started     time.Time // lines written before this are history
 
 	// scanMu serializes whole scans so the periodic poll and the turn-boundary
 	// backfill kick can't run concurrently and double-read the same appended
@@ -346,6 +358,7 @@ func newSubagentTailer(agentID, dir string, logger *slog.Logger, sessionIDFn fun
 		sessionIDFn: sessionIDFn,
 		emit:        emit,
 		interval:    subagentPollInterval,
+		started:     time.Now(),
 		files:       make(map[string]*subagentFileState),
 	}
 }
@@ -360,19 +373,14 @@ func (t *subagentTailer) run(ctx context.Context) {
 	defer ticker.Stop()
 	// One immediate scan so a subagent that already finished by the time the
 	// session spawned (recovery/backfill) is picked up without a full interval
-	// of latency. This initial catch-up SUPPRESSES live push: on a respawn /
-	// session re-attach the child JSONLs already hold historical events that
-	// live watchers saw during the previous process, so replaying them onto
-	// the current turn would double them in the UI (the durable merge dedupes
-	// storage, but live pushes have no dedup). Offsets still advance to EOF so
-	// the steady-state ticks below surface only genuinely-new output.
-	t.scan(true)
+	// of latency.
+	t.scanOnce()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			t.scan(false)
+			t.scanOnce()
 		}
 	}
 }
@@ -419,17 +427,19 @@ func dirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// scanOnce walks the subagents dir once with live push enabled. Used for the
-// turn-boundary backfill kick; the periodic poll calls scan directly.
-func (t *subagentTailer) scanOnce() { t.scan(false) }
-
-// scan walks the subagents dir once, tailing each agent-*.jsonl from its
+// scanOnce walks the subagents dir once, tailing each agent-*.jsonl from its
 // stored offset and emitting any new activity. Idempotent: an unchanged file
-// with no pending durable retry produces no offset advance and no emit. When
-// suppressLive is set, live events are withheld (durable attach still happens)
-// — used for the initial catch-up pass so a respawn doesn't replay historical
-// events into the live UI.
-func (t *subagentTailer) scan(suppressLive bool) {
+// with no pending durable retry produces no offset advance and no emit.
+//
+// Lines written before the tailer started are history: they are attached
+// durably but never pushed live. On a respawn / session re-attach the child
+// JSONLs hold events that live watchers saw during the previous process, and
+// replaying those onto the current turn would double them in the UI (the
+// durable merge dedupes storage, but live pushes have no dedup). Each line's
+// own timestamp decides, because a file can hold both kinds, take several
+// scans to read, or first be found well after the start, once the session id
+// and with it the directory is known.
+func (t *subagentTailer) scanOnce() {
 	t.scanMu.Lock()
 	defer t.scanMu.Unlock()
 	dir := t.subagentsDir()
@@ -451,11 +461,11 @@ func (t *subagentTailer) scan(suppressLive bool) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		t.scanFile(dir, name, suppressLive)
+		t.scanFile(dir, name)
 	}
 }
 
-func (t *subagentTailer) scanFile(dir, name string, suppressLive bool) {
+func (t *subagentTailer) scanFile(dir, name string) {
 	path := filepath.Join(dir, name)
 
 	t.mu.Lock()
@@ -499,12 +509,20 @@ func (t *subagentTailer) scanFile(dir, name string, suppressLive bool) {
 		lines, newOffset = scanAppendedLines(f, offset, subagentScanBytesPerTick)
 	}
 
-	var events []ChatEvent
+	var liveEvents []ChatEvent
 	var children []ToolUse
+	staleBefore := t.started.Add(-subagentStaleAge)
+	stale := false // every child just read is older than staleBefore
 	for _, line := range lines {
-		evs, chs := subagentEventsFromLine(line, toolUseID, t.logger)
-		events = append(events, evs...)
-		children = append(children, chs...)
+		evs, chs, at := subagentEventsFromLine(line, toolUseID, t.logger)
+		if at.IsZero() || !at.Before(t.started) {
+			liveEvents = append(liveEvents, evs...)
+		}
+		if len(chs) > 0 {
+			old := !at.IsZero() && at.Before(staleBefore)
+			stale = old && (stale || len(children) == 0)
+			children = append(children, chs...)
+		}
 	}
 
 	// Fold newly-read children into any pending (previously-unattached) set so
@@ -513,17 +531,13 @@ func (t *subagentTailer) scanFile(dir, name string, suppressLive bool) {
 	if len(children) > 0 {
 		durable, _ = mergeSubagentChildren(durable, children)
 	}
-	liveEvents := events
-	if suppressLive {
-		liveEvents = nil
-	}
 
 	// Nothing to surface: still persist the advanced offset (a suppressed or
 	// content-less read consumed bytes) so those lines aren't re-read.
 	if len(liveEvents) == 0 && len(durable) == 0 {
 		t.mu.Lock()
-		t.files[path].offset = newOffset
-		t.files[path].toolUseID = toolUseID
+		st.offset = newOffset
+		st.toolUseID = toolUseID
 		t.mu.Unlock()
 		return
 	}
@@ -535,7 +549,7 @@ func (t *subagentTailer) scanFile(dir, name string, suppressLive bool) {
 	})
 
 	t.mu.Lock()
-	fs := t.files[path]
+	fs := st
 	fs.offset = newOffset
 	fs.toolUseID = toolUseID
 	switch {
@@ -543,7 +557,7 @@ func (t *subagentTailer) scanFile(dir, name string, suppressLive bool) {
 		// Durable work landed (or there was none) — clear any retry state.
 		fs.pending = nil
 		fs.pendingTries = 0
-	case pendingTries+1 >= subagentMaxAttachRetries:
+	case stale || pendingTries+1 >= subagentMaxAttachRetries:
 		// Owner never materialised within the retry window — treat the
 		// tool_use as genuinely orphaned and stop retrying.
 		t.logger.Debug("subagent tail: giving up durable attach after retries",

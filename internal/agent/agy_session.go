@@ -133,6 +133,28 @@ func readAgyStateFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+// readAgyMainConversationIDStrict returns the agent's main conversation id, or
+// an error when the state directory is symlinked or the main ref exists but
+// cannot be read (permission error, symlink, special file, malformed id).
+// A missing main ref returns ("", nil).
+func readAgyMainConversationIDStrict(agentDirPath string) (string, error) {
+	if err := agyRefuseStateSymlinks(agentDirPath); err != nil {
+		return "", err
+	}
+	data, err := readAgyStateFile(agySessionIDFile(agentDirPath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	id := strings.TrimSpace(string(data))
+	if !isAgyConversationID(id) {
+		return "", fmt.Errorf("agy: invalid main conversation id")
+	}
+	return id, nil
+}
+
 func agyConversationRefPath(agentDirPath, sessionKey string) string {
 	if sessionKey == "" {
 		return agySessionIDFile(agentDirPath)
@@ -224,6 +246,37 @@ func recordAgyConversation(agentDirPath, id string, logger *slog.Logger) {
 	}
 }
 
+// agyKeyedRefUsesConversation reports whether any keyed (thread / Slack)
+// ref points at id, or whether the keyed refs could not be inspected.
+func agyKeyedRefUsesConversation(agentDirPath, id string) bool {
+	if id == "" {
+		return false
+	}
+	if err := agyRefuseStateSymlinks(agentDirPath); err != nil {
+		return true
+	}
+	entries, err := os.ReadDir(agyThreadRefDir(agentDirPath))
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		body, rerr := readAgyStateFile(filepath.Join(agyThreadRefDir(agentDirPath), e.Name()))
+		if rerr != nil {
+			if os.IsNotExist(rerr) {
+				continue
+			}
+			return true
+		}
+		if strings.TrimSpace(string(body)) == id {
+			return true
+		}
+	}
+	return false
+}
+
 // agyConversationIDPersisted reports whether id is still the resume
 // target of any ref for this agent. A disposable (OneShot) conversation is
 // only removed when no ref points at it.
@@ -242,23 +295,7 @@ func agyConversationIDPersisted(agentDirPath, id string) bool {
 	if readAgyConversationID(agentDirPath, "") == id {
 		return true
 	}
-	entries, err := os.ReadDir(agyThreadRefDir(agentDirPath))
-	if err != nil {
-		return !os.IsNotExist(err)
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		body, rerr := readAgyStateFile(filepath.Join(agyThreadRefDir(agentDirPath), e.Name()))
-		if rerr != nil {
-			return true
-		}
-		if rerr == nil && strings.TrimSpace(string(body)) == id {
-			return true
-		}
-	}
-	return false
+	return agyKeyedRefUsesConversation(agentDirPath, id)
 }
 
 // agyConversationExists reports whether agy still has the conversation.
@@ -349,6 +386,32 @@ func clearAgySessionCounted(agentID string) (filesRemoved int, err error) {
 // main conversation at a turn boundary.
 func clearAgyKeyedSessionsCounted(agentID string) (filesRemoved int, err error) {
 	return clearAgySessionsCounted(agentID, true)
+}
+
+// clearAgyMainSessionCounted drops only the main conversation convID: the
+// main ref, and its native state unless a keyed ref still uses it. Keyed
+// (thread / Slack) conversations stay resumable. A rewind uses it when the
+// main conversation could not be trimmed. convID is passed in because the
+// trim may already have removed the main ref.
+func clearAgyMainSessionCounted(agentID, convID string) (filesRemoved int, err error) {
+	dir := agentDir(agentID)
+	if err := agyRefuseStateSymlinks(dir); err != nil {
+		return 0, err
+	}
+	if err := os.Remove(agySessionIDFile(dir)); err != nil && !os.IsNotExist(err) {
+		return 0, err
+	}
+	if !isAgyConversationID(convID) || agyConversationIDPersisted(dir, convID) {
+		return 0, nil
+	}
+	n, err := removeAgyConversation(convID)
+	if err != nil {
+		// The id stays in the known-conversations ledger, so a later
+		// session reset retries the removal.
+		return n, err
+	}
+	_ = os.Remove(agyExtraFile(dir, convID))
+	return n, nil
 }
 
 func clearAgySessionsCounted(agentID string, keepMain bool) (filesRemoved int, err error) {

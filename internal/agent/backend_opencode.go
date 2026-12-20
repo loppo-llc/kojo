@@ -41,6 +41,7 @@ const GeminiDefaultModel = "gemini-4-argon"
 // "flash" is the legacy gemini-cli alias kept for agents created before
 // the switch; OpenCode has no aliases, so it is resolved here.
 var geminiEffortModels = map[string]string{
+	"gemini-helium":     "gemini-helium",
 	"gemini-4-neon":     "gemini-4-neon",
 	"gemini-4-hydrogen": "gemini-4-hydrogen",
 	"gemini-4-carbon":   "gemini-4-carbon",
@@ -52,6 +53,7 @@ var geminiEffortModels = map[string]string{
 // geminiModelNames are the display names written into the provider config
 // for the models kojo fully describes.
 var geminiModelNames = map[string]string{
+	"gemini-helium":     "Gemini Helium",
 	"gemini-4-neon":     "Gemini 4 Neon",
 	"gemini-4-hydrogen": "Gemini 4 Hydrogen",
 	"gemini-4-carbon":   "Gemini 4 Carbon",
@@ -60,16 +62,18 @@ var geminiModelNames = map[string]string{
 }
 
 // geminiHighDefaultModels are the concrete ids whose API thinkingLevel
-// default is high instead of medium (gemini-4-neon, gemini-4-hydrogen;
+// default is high instead of medium (gemini-helium, gemini-4-neon,
+// gemini-4-hydrogen;
+// https://aistudio.google.com/docs/whats-new-gemini-helium,
 // https://aistudio.google.com/docs/whats-new-gemini-4-neon,
 // https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen). Keep in
 // sync with web toolModels.ts.
-var geminiHighDefaultModels = map[string]bool{"gemini-4-neon": true, "gemini-4-hydrogen": true}
+var geminiHighDefaultModels = map[string]bool{"gemini-helium": true, "gemini-4-neon": true, "gemini-4-hydrogen": true}
 
 // geminiThinkingLevels is the thinkingLevel ladder kojo defines as
-// OpenCode variants. gemini-4-neon and gemini-4-hydrogen also take xhigh
-// on the API, but OpenCode 1.19.3 (the version kojo is verified against)
-// validates
+// OpenCode variants. gemini-helium, gemini-4-neon and gemini-4-hydrogen
+// also take xhigh on the API, but OpenCode 1.19.6 (the version kojo is
+// verified against) validates
 // providerOptions.google.thinkingConfig.thinkingLevel against
 // minimal/low/medium/high and fails the turn with "invalid google
 // provider options", so xhigh is not offered here (gemini-agy has it).
@@ -371,6 +375,25 @@ func clearGeminiSessionCounted(agentID string) (filesRemoved int, err error) {
 		}
 	}
 	return filesRemoved, err
+}
+
+// clearGeminiMainSessionCounted drops only the main-chat session ref so the
+// next main turn starts a fresh session bootstrapped from the transcript.
+// The OpenCode DB is shared with keyed (thread / Slack) sessions that may be
+// mid-turn, so the old main session's rows are left for a later full clear.
+// Used by a rewind.
+func clearGeminiMainSessionCounted(agentID string) (filesRemoved int, err error) {
+	release := lockGeminiSessionTransfer(agentID)
+	defer release()
+	dir := agentDir(agentID)
+	home := openCodeHome(dir)
+	if serr := geminiRefuseSymlinks(home, geminiKojoDir(dir)); serr != nil {
+		return 0, fmt.Errorf("gemini: refusing to clear main session: %w", serr)
+	}
+	if rerr := os.Remove(geminiSessionIDFile(dir)); rerr != nil && !os.IsNotExist(rerr) {
+		return 0, fmt.Errorf("gemini: %w: %w", errMainRefRemoveFailed, rerr)
+	}
+	return 0, nil
 }
 
 // clearGeminiHome removes the agent's whole OpenCode home (ResetData),

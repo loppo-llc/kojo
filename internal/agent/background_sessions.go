@@ -374,11 +374,14 @@ func (m *Manager) claudeBackend() *ClaudeBackend {
 
 // keyedSessionSurface classifies a session key for the API.
 func (m *Manager) keyedSessionSurface(agentID, sessionKey string) (surface, threadID, threadName string) {
-	if id, ok := strings.CutPrefix(sessionKey, webUIThreadKeyPrefix); ok {
+	if id, ok := ParseWebUIThreadSessionKey(sessionKey); ok {
 		name := ""
-		if m.groupdms != nil {
-			if g, ok := m.groupdms.Get(id); ok && g != nil {
-				name = g.Name
+		if m.threads != nil {
+			if th, ok := m.threads.GetBySessionKey(sessionKey); ok && th != nil {
+				id = th.ID
+				name = th.Name
+			} else if th, ok := m.threads.Get(id); ok && th != nil {
+				name = th.Name
 			}
 		}
 		return "webui_thread", id, name

@@ -13,13 +13,16 @@ import (
 
 // ValidateTTS checks a TTSConfig against the canonical model/voice
 // allow-lists. Empty Model/Voice are accepted (treated as "use default"
-// at synthesize time). StylePrompt is length-clipped, not validated.
+// at synthesize time). A retired Gemini model is rewritten to its
+// replacement so a client resubmitting an old config can still save.
+// StylePrompt is length-clipped, not validated.
 func ValidateTTS(c *TTSConfig) error {
 	if c == nil {
 		return nil
 	}
 	switch c.Provider {
 	case "", tts.ProviderGemini:
+		c.Model = tts.MigrateModel(c.Model)
 		if c.Model != "" && !tts.IsValidModel(c.Model) {
 			return fmt.Errorf("invalid tts model: %q", c.Model)
 		}
@@ -71,8 +74,9 @@ func (c *SlackBotConfig) ReactThread() bool { return c.RespondThread == nil || *
 // hand-edited agents.json with garbage values can't reach the synthesize
 // path.
 type TTSConfig struct {
-	// Enabled gates the TTS feature for this agent. Even when the per-
-	// browser auto-play toggle is on, a disabled agent never synthesizes.
+	// Enabled gates the chat UI's TTS controls for this agent: a disabled
+	// agent is never auto-played. An explicit synthesize request from the
+	// agent itself or the Owner still works.
 	Enabled bool `json:"enabled"`
 	// Provider selects the synthesis backend: "gemini" (default when empty)
 	// or "grok" (xAI). Grok ignores Model/StylePrompt.
@@ -80,12 +84,14 @@ type TTSConfig struct {
 	// Model is the Gemini TTS model id (e.g. "gemini-3.8-flash-lite-tts").
 	// Empty = use the kojo default. Unused when Provider is "grok".
 	Model string `json:"model,omitempty"`
-	// Voice picks a prebuilt voice. For gemini it must be one of the 30
-	// Gemini voices; for grok it is an xAI voice_id. Empty = provider default.
+	// Voice picks the voice. For gemini it is a catalog voice, an Extended
+	// Voice Library id, or a saved/one-shot custom voice ("voice_...",
+	// "voicekey_..."); for grok it is an xAI voice_id. Empty = provider default.
 	Voice string `json:"voice,omitempty"`
-	// StylePrompt is a free-form natural-language instruction prepended to
-	// the input ("落ち着いた日本語で淡々と…"). Empty = kojo default. Gemini
-	// only — grok has no free-text style field and ignores this.
+	// StylePrompt is a free-form natural-language delivery instruction
+	// ("落ち着いた日本語で淡々と…") sent as a speech_metadata annotation.
+	// Empty = no style, the voice's own delivery. Gemini only — grok has
+	// no free-text style field and ignores this.
 	StylePrompt string `json:"stylePrompt,omitempty"`
 }
 
@@ -179,7 +185,7 @@ var xhighModels = map[string]bool{
 	// grok-4.5; none offers max. Keep this in sync with
 	// web/src/lib/toolModels.ts xhighModels / grokXhighModels.
 	"grok-4.7": true, "grok-4.7-build-fast": true, "grok-4.6": true,
-	"gpt-6.2-sol": true, "gpt-6.2-astra": true,
+	"gpt-6.3-astra": true, "gpt-6.2-sol": true, "gpt-6.2-astra": true,
 	"gpt-6.1-sol": true, "gpt-6.1-terra": true, "gpt-6-sol": true, "gpt-6-astra": true, "gpt-6-luna": true,
 	"gpt-5.6-sol": true, "gpt-5.6-terra": true, "gpt-5.6-luna": true,
 	"gpt-5.5": true, "gpt-5.4": true, "gpt-5.4-mini": true,
@@ -187,7 +193,7 @@ var xhighModels = map[string]bool{
 }
 
 var codexEffortModels = map[string]bool{
-	"gpt-6.2-sol": true, "gpt-6.2-astra": true,
+	"gpt-6.3-astra": true, "gpt-6.2-sol": true, "gpt-6.2-astra": true,
 	"gpt-6.1-sol": true, "gpt-6.1-terra": true, "gpt-6-sol": true, "gpt-6-astra": true, "gpt-6-luna": true,
 	"gpt-5.6-sol": true, "gpt-5.6-terra": true, "gpt-5.6-luna": true,
 	"gpt-5.5": true, "gpt-5.4": true, "gpt-5.4-mini": true,
@@ -195,15 +201,16 @@ var codexEffortModels = map[string]bool{
 }
 
 // codexMaxEffortModels lists codex models that support the "max" effort
-// level. codex CLI 0.167.0 models_cache.json advertises
-// low/medium/high/xhigh/max for the gpt-6.2 family (sol, astra), the gpt-6.1
-// family (sol, terra), the gpt-6 family (sol, astra, luna) and the gpt-5.6
-// family (sol, terra, luna). Within those, every model except gpt-6-luna and
-// gpt-5.6-luna also lists "ultra", which kojo's effort scale doesn't
-// model. Older gpt-5.x models stop at xhigh. Keep in sync with
-// web/src/lib/toolModels.ts codexMaxModels.
+// level. codex CLI 0.177.3 models_cache.json advertises
+// low/medium/high/xhigh/max for gpt-6.3-astra, the gpt-6.2 family (sol, astra),
+// the gpt-6.1 family (sol, terra), the gpt-6 family (sol, astra, luna) and the
+// gpt-5.6 family (sol, terra, luna). Within those, every model except
+// gpt-6-luna and gpt-5.6-luna also lists "ultra", and gpt-6.3-astra also lists
+// "persistent"; kojo's per-agent effort scale doesn't model either (both are
+// session-only in NewSession). Older gpt-5.x models stop at xhigh. Keep in sync
+// with web/src/lib/toolModels.ts codexMaxModels.
 var codexMaxEffortModels = map[string]bool{
-	"gpt-6.2-sol": true, "gpt-6.2-astra": true,
+	"gpt-6.3-astra": true, "gpt-6.2-sol": true, "gpt-6.2-astra": true,
 	"gpt-6.1-sol": true, "gpt-6.1-terra": true, "gpt-6-sol": true, "gpt-6-astra": true, "gpt-6-luna": true,
 	"gpt-5.6-sol": true, "gpt-5.6-terra": true, "gpt-5.6-luna": true,
 }
@@ -269,7 +276,7 @@ func ValidToolModelEffort(tool, model, effort string) bool {
 	switch NormalizeToolName(tool) {
 	case ToolGeminiAPI:
 		// Gemini's thinkingLevel ladder is low/medium/high (see
-		// geminiThinkingLevels for why gemini-4-neon's and
+		// geminiThinkingLevels for why gemini-helium's, gemini-4-neon's and
 		// gemini-4-hydrogen's xhigh is not on it), and kojo can only set it (as an OpenCode variant) for
 		// the models in geminiEffortModels (an empty model means
 		// GeminiDefaultModel). Unknown ids accept no effort rather than
@@ -282,7 +289,7 @@ func ValidToolModelEffort(tool, model, effort string) bool {
 		}
 		return geminiEffortModels[model] != "" && slices.Contains(geminiThinkingLevels, effort)
 	case ToolGeminiAgy:
-		// agy (1.5.12) takes --effort only for the bare model ids in
+		// agy (1.6.0) takes --effort only for the bare model ids in
 		// agyEffortModels, on the ladder `agy models` lists for the
 		// family: low/medium/high, plus xhigh for agyXhighModels.
 		switch effort {
@@ -624,14 +631,6 @@ type Agent struct {
 	// toggling injections changes the agent's capability surface.
 	DisabledInjections []string `json:"disabledInjections,omitempty"`
 
-	// AutoEffort gates the per-turn dynamic effort classifier (see
-	// resolveTurnEffort). Nil = enabled — the feature is opt-OUT so
-	// existing agents pick it up without a migration. When enabled,
-	// the configured Effort acts as the ceiling/fallback rather than
-	// the fixed per-turn value. Persisted inside agents.settings_json
-	// like every other per-agent setting — no schema migration.
-	AutoEffort *bool `json:"autoEffort,omitempty"`
-
 	// HolderPeerStatus mirrors peer_registry.status for HolderPeer at
 	// list/read time so the UI can grey out chat (and surface an
 	// "offline" banner) without a second round-trip to /api/v1/peers.
@@ -658,14 +657,14 @@ type Agent struct {
 	// POST /agents/{id}/attention when it wants the operator to look at
 	// this agent — the non-blocking counterpart to AwaitingAnswer: the
 	// turn does NOT wait for a human, it just highlights the row in the
-	// dashboard. Cleared when the operator opens the agent's chat (or
-	// explicitly via DELETE). Never persisted — stripped from
+	// dashboard. Cleared when the operator dismisses the toast in the
+	// agent's chat, or by the agent itself (both via DELETE). Never persisted — stripped from
 	// settings_json on Save and Load like Busy / AwaitingAnswer.
 	Attention bool `json:"attention,omitempty"`
 
 	// AttentionReason is the optional one-line note supplied with the
-	// raise, shown next to the highlight so the operator knows what the
-	// agent wants before opening the chat. Runtime-only, same lifecycle
+	// raise, shown next to the highlight and in the chat toast, so the
+	// operator knows what the agent wants. Runtime-only, same lifecycle
 	// as Attention.
 	AttentionReason string `json:"attentionReason,omitempty"`
 
@@ -710,16 +709,6 @@ func (a *Agent) IsCodexAppsEnabled() bool {
 		return *a.CodexApps
 	}
 	return NormalizeToolName(a.Tool) == ToolCodex
-}
-
-// IsAutoEffortEnabled reports whether the per-turn dynamic effort
-// classifier is enabled for this agent. Nil pointer = default true
-// (opt-out feature) so agents predating the field participate.
-func (a *Agent) IsAutoEffortEnabled() bool {
-	if a == nil || a.AutoEffort == nil {
-		return true
-	}
-	return *a.AutoEffort
 }
 
 // ResumeIdleDuration returns the configured idle window for keeping an
@@ -828,6 +817,10 @@ type AgentConfig struct {
 // AgentUpdateConfig is the request body for PATCH updates.
 // Pointer fields distinguish "not provided" (nil) from "set to zero".
 type AgentUpdateConfig struct {
+	// expectModel makes the write conditional on the current tool/model/
+	// effort (the agent-driven model switch). Never set from JSON.
+	expectModel *ModelSwitchTarget `json:"-"`
+
 	Name                  *string `json:"name"`
 	Persona               *string `json:"persona"`
 	PublicProfile         *string `json:"publicProfile"`
@@ -873,11 +866,6 @@ type AgentUpdateConfig struct {
 	// (enforced at the HTTP handler). Keys validated via
 	// ValidateDisabledInjections.
 	DisabledInjections *[]string `json:"disabledInjections"`
-	// AutoEffort toggles the per-turn dynamic effort classifier. nil =
-	// "not provided; leave as-is"; explicit true/false overwrites.
-	// Plain self-PATCHable field (like deviceSwitchEnabled) — not
-	// owner-only.
-	AutoEffort *bool `json:"autoEffort"`
 	// CodexApps toggles the codex CLI "apps" feature (ChatGPT
 	// connectors) for codex / custom-codex. nil = "not provided; leave
 	// as-is"; explicit true/false overwrites. Holder-only: it changes
@@ -900,7 +888,7 @@ const (
 	InjectionTodoAPI            = "todo_api"            // todo guide pointer + Active Todos in volatile context
 	InjectionAttachments        = "attachments"         // attachment staging pointer
 	InjectionStatus             = "status"              // Your Status section
-	InjectionDiaryNotes         = "diary_notes"         // Recent Activity block in volatile context
+	InjectionDiaryNotes         = "diary_notes"         // deprecated no-op: the diary block went with the pre-compaction summarizer; still accepted so stored configs validate
 	InjectionMemorySearch       = "memory_search"       // Relevant Memory block in volatile context
 	InjectionRecentConversation = "recent_conversation" // session-resume transcript fallback
 	InjectionPersonaAnchor      = "persona_anchor"      // persona anchor block appended after volatile context
@@ -920,6 +908,9 @@ var validInjectionKeys = map[string]bool{
 	InjectionRecentConversation: true,
 	InjectionPersonaAnchor:      true,
 	InjectionCallUser:           true,
+	// Removed toggle, accepted as a no-op: the settings form sends a stored
+	// list back whole, so rejecting the key would block every save.
+	"model_switch_info": true,
 }
 
 // ValidInjectionKey reports whether key is a known injection section.
@@ -1109,7 +1100,6 @@ func newAgent(cfg AgentConfig) (*Agent, error) {
 		SilentStart:          silentStart,
 		SilentEnd:            silentEnd,
 		NotifyDuringSilent:   notifyDuringSilent,
-		AutoEffort:           new(bool), // new agents: auto effort off; nil (legacy) = on
 		CronMessage:          cronMessage,
 		// DeviceSwitchEnabled stays nil here when the caller didn't
 		// provide one — IsDeviceSwitchEnabled() returns true for nil

@@ -1,12 +1,16 @@
 package agent
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestReadSubagentMeta(t *testing.T) {
@@ -41,7 +45,7 @@ func TestSubagentEventsFromLine(t *testing.T) {
 			`{"type":"text","text":"working on it"},` +
 			`{"type":"tool_use","id":"toolu_child1","name":"Bash","input":{"command":"ls"}}` +
 			`]}}`)
-		events, children := subagentEventsFromLine(line, parent)
+		events, children, _ := subagentEventsFromLine(line, parent)
 		if len(events) != 2 {
 			t.Fatalf("events: got %d want 2 (%+v)", len(events), events)
 		}
@@ -69,7 +73,7 @@ func TestSubagentEventsFromLine(t *testing.T) {
 		line := []byte(`{"type":"user","uuid":"u2","message":{"content":[` +
 			`{"type":"tool_result","tool_use_id":"toolu_child1","content":"file listing"}` +
 			`]}}`)
-		events, children := subagentEventsFromLine(line, parent)
+		events, children, _ := subagentEventsFromLine(line, parent)
 		if len(events) != 1 || events[0].Type != "tool_result" || events[0].ToolUseID != "toolu_child1" || events[0].ToolOutput != "file listing" {
 			t.Fatalf("tool_result event wrong: %+v", events)
 		}
@@ -79,10 +83,10 @@ func TestSubagentEventsFromLine(t *testing.T) {
 	})
 
 	t.Run("unparseable and empty", func(t *testing.T) {
-		if e, c := subagentEventsFromLine([]byte("{bad"), parent); e != nil || c != nil {
+		if e, c, _ := subagentEventsFromLine([]byte("{bad"), parent); e != nil || c != nil {
 			t.Errorf("bad line should yield nothing: %v %v", e, c)
 		}
-		if e, c := subagentEventsFromLine([]byte(`{"type":"system"}`), parent); e != nil || c != nil {
+		if e, c, _ := subagentEventsFromLine([]byte(`{"type":"system"}`), parent); e != nil || c != nil {
 			t.Errorf("system line should yield nothing: %v %v", e, c)
 		}
 	})
@@ -328,7 +332,7 @@ func TestSubagentTailerInitialScanSuppressesLive(t *testing.T) {
 	if err := os.WriteFile(metaPath, []byte(`{"toolUseId":"toolu_task2"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	line1 := `{"type":"assistant","uuid":"u1","isSidechain":true,"message":{"content":[{"type":"text","text":"historical"}]}}` + "\n"
+	line1 := `{"type":"assistant","uuid":"u1","timestamp":"2020-01-01T00:00:00.000Z","isSidechain":true,"message":{"content":[{"type":"text","text":"historical"}]}}` + "\n"
 	if err := os.WriteFile(jsonlPath, []byte(line1), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +348,7 @@ func TestSubagentTailerInitialScanSuppressesLive(t *testing.T) {
 	tl := newSubagentTailer("ag_y", workDir, testLogger(), func() string { return sid }, emit)
 
 	// Initial catch-up: durable children, no live events.
-	tl.scan(true)
+	tl.scanOnce()
 	mu.Lock()
 	if len(batches) != 1 {
 		mu.Unlock()
@@ -363,7 +367,7 @@ func TestSubagentTailerInitialScanSuppressesLive(t *testing.T) {
 	// New output after the catch-up must surface live.
 	line2 := `{"type":"assistant","uuid":"u2","isSidechain":true,"message":{"content":[{"type":"text","text":"fresh"}]}}` + "\n"
 	appendToFile(t, jsonlPath, line2)
-	tl.scan(false)
+	tl.scanOnce()
 	mu.Lock()
 	defer mu.Unlock()
 	if len(batches) != 2 {
@@ -411,7 +415,7 @@ func TestSubagentTailerRetriesDurableAttach(t *testing.T) {
 	tl := newSubagentTailer("ag_z", workDir, testLogger(), func() string { return sid }, emit)
 
 	// First scan: owner not persisted yet → attach misses. Live events flow.
-	tl.scan(false)
+	tl.scanOnce()
 	mu.Lock()
 	if len(batches) != 1 || len(batches[0].Events) != 1 {
 		mu.Unlock()
@@ -421,7 +425,7 @@ func TestSubagentTailerRetriesDurableAttach(t *testing.T) {
 
 	// Second scan, no new bytes: the pending durable batch is retried
 	// durable-ONLY (no live re-push), still missing.
-	tl.scan(false)
+	tl.scanOnce()
 	mu.Lock()
 	if len(batches) != 2 {
 		mu.Unlock()
@@ -441,12 +445,61 @@ func TestSubagentTailerRetriesDurableAttach(t *testing.T) {
 	mu.Lock()
 	attachOK = true
 	mu.Unlock()
-	tl.scan(false)
-	tl.scan(false)
+	tl.scanOnce()
+	tl.scanOnce()
 	mu.Lock()
 	defer mu.Unlock()
 	if len(batches) != 3 {
 		t.Fatalf("after attach landed: got %d batches want 3 (no further retries)", len(batches))
+	}
+}
+
+// TestSubagentTailerNeverReplaysHistoryLive covers a file that takes several
+// scans to read and is written to meanwhile, so that one of them reads the end
+// of the history together with new output.
+func TestSubagentTailerNeverReplaysHistoryLive(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	workDir := t.TempDir()
+	const sid = "sess-big"
+	subDir := filepath.Join(claudeProjectDir(mustAbs(t, workDir)), sid, "subagents")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	jsonlPath := filepath.Join(subDir, "agent-b.jsonl")
+	if err := os.WriteFile(filepath.Join(subDir, "agent-b.meta.json"), []byte(`{"toolUseId":"toolu_big"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var events []ChatEvent
+	var children []int
+	tl := newSubagentTailer("ag_b", workDir, testLogger(), func() string { return sid }, func(_ string, act subagentActivity) bool {
+		events = append(events, act.Events...)
+		children = append(children, len(act.Children))
+		return false // the owner is nowhere to be found
+	})
+
+	// Three lines, of which one scan can read only one.
+	var sb strings.Builder
+	old := tl.started.Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	pad := strings.Repeat("x", subagentScanBytesPerTick*2/3)
+	for i := range 3 {
+		fmt.Fprintf(&sb, `{"type":"assistant","uuid":"u%d","timestamp":"%s","isSidechain":true,"message":{"content":[{"type":"tool_use","id":"c%d","name":"Bash","input":{"command":"%s"}}]}}`+"\n", i, old, i, pad)
+	}
+	if err := os.WriteFile(jsonlPath, []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tl.scanOnce()
+	appendToFile(t, jsonlPath, fmt.Sprintf(`{"type":"assistant","uuid":"u9","timestamp":"%s","isSidechain":true,"message":{"content":[{"type":"text","text":"fresh"}]}}`+"\n",
+		tl.started.Add(time.Second).UTC().Format(time.RFC3339Nano)))
+	for range 4 {
+		tl.scanOnce()
+	}
+
+	if len(events) != 1 || events[0].Delta != "fresh" {
+		t.Errorf("live events = %d, want only the fresh text", len(events))
+	}
+	// Old output is tried once; what was read with the fresh line is retried.
+	if want := []int{1, 1, 2, 2, 2}; !slices.Equal(children, want) {
+		t.Errorf("children per attach = %v, want %v", children, want)
 	}
 }
 
@@ -531,6 +584,11 @@ func TestAttachSubagentChildrenDurable(t *testing.T) {
 	got = reload()
 	if got.ToolUses[0].Children[0].Output != "listing" {
 		t.Fatalf("output not folded: %+v", got.ToolUses[0].Children)
+	}
+
+	// A child's id is in the same JSON but owns nothing.
+	if err := m.attachSubagentChildren(agentID, "toolu_c1", []ToolUse{{ID: "c", Name: "X"}}); !errors.Is(err, ErrMessageNotFound) {
+		t.Fatalf("attach to a child id: %v", err)
 	}
 
 	// Unknown tool_use id → ErrMessageNotFound (benign miss).

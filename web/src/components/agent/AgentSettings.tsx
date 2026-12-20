@@ -16,7 +16,7 @@ import { useT } from "../../lib/i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { SlackMigrationNotice, useSlackMigration } from "./SlackMigrationNotice";
-import { modelsForTool, supportsAutoEffort, supportsEffort, type EffortLevel } from "../../lib/toolModels";
+import { modelsForTool, supportsEffort, type EffortLevel } from "../../lib/toolModels";
 import { useCustomModels } from "./fields/useCustomModels";
 import { PersonaField } from "./fields/PersonaField";
 import { ToolPicker } from "./fields/ToolPicker";
@@ -45,6 +45,7 @@ import { Select } from "../ui/Select";
 import { Toggle } from "../ui/Toggle";
 import { Banner } from "../ui/Banner";
 import { ArchivePasscodeDialog } from "./ArchivePasscodeDialog";
+import { GeminiVoiceStudio } from "./GeminiVoiceStudio";
 import { Button } from "../ui/Button";
 
 // Section ids (also i18n keys under "settings.sec.<id>"). Stable lists so
@@ -148,9 +149,6 @@ export function AgentSettings() {
   const [publicProfileOverride, setPublicProfileOverride] = useState(false);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState<EffortLevel | "">("");
-  // Per-turn dynamic effort classifier. Absent on the server = enabled
-  // (opt-out feature); the Effort selector becomes the ceiling/fallback.
-  const [autoEffort, setAutoEffort] = useState(true);
   // Explicit codexApps choice; null = follow the per-tool default.
   const [codexAppsOverride, setCodexAppsOverride] = useState<boolean | null>(null);
   // gemini maxOutputTokens; 0 = server default.
@@ -264,11 +262,16 @@ export function AgentSettings() {
   const [ttsProvider, setTTSProvider] = useState<"gemini" | "grok">("gemini");
   const [ttsModel, setTTSModel] = useState("");
   const [ttsVoice, setTTSVoice] = useState("");
+  // Raw text of the custom voice ID field while it is being edited; null
+  // derives it from ttsVoice (shown only when outside the catalog).
+  const [ttsCustomVoiceDraft, setTTSCustomVoiceDraft] = useState<string | null>(null);
   const [ttsStylePrompt, setTTSStylePrompt] = useState("");
+  const [ttsPreviewText, setTTSPreviewText] = useState("");
   const [ttsPreviewVoice, setTTSPreviewVoice] = useState<string | null>(null);
   const [ttsPreviewError, setTTSPreviewError] = useState("");
   const ttsCapability = useTTSCapability();
   const ttsPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsPreviewSeqRef = useRef(0);
 
   // playPreview synthesizes a fixed sample line for the chosen voice
   // browseVoices normalizes the current provider's catalog into a single
@@ -288,10 +291,17 @@ export function AgentSettings() {
           gender: v.gender ?? "",
           trait: v.trait,
         }));
+  // A gemini voice outside the 30-voice catalog: an Extended Voice Library
+  // id or a Voice Design / Replication voice typed into the custom field.
+  const geminiCustomVoice =
+    ttsProvider === "gemini" &&
+    ttsVoice !== "" &&
+    !(ttsCapability?.voiceCatalog ?? []).some((v) => v.name === ttsVoice);
 
   // and plays it. Concurrent preview clicks supersede the previous one.
   const playPreview = async (voiceName: string) => {
     if (!ttsCapability) return;
+    const seq = ++ttsPreviewSeqRef.current;
     setTTSPreviewError("");
     setTTSPreviewVoice(voiceName);
     // Stop whatever's currently playing before kicking off a new fetch
@@ -308,8 +318,10 @@ export function AgentSettings() {
         model: ttsProvider === "grok" ? undefined : ttsModel || undefined,
         stylePrompt:
           ttsProvider === "grok" ? undefined : ttsStylePrompt.trim() || undefined,
+        text: ttsPreviewText.trim() || undefined,
         format: fmt,
       });
+      if (ttsPreviewSeqRef.current !== seq) return;
       const audio = new Audio(ttsApi.audioUrl(res.url));
       audio.onended = () => {
         if (ttsPreviewAudioRef.current === audio) {
@@ -327,6 +339,7 @@ export function AgentSettings() {
       ttsPreviewAudioRef.current = audio;
       await audio.play();
     } catch (e) {
+      if (ttsPreviewSeqRef.current !== seq) return;
       setTTSPreviewError(errMsg(e));
       setTTSPreviewVoice(null);
     }
@@ -366,7 +379,6 @@ export function AgentSettings() {
     setPublicProfileOverride(a.publicProfileOverride ?? false);
     setModel(a.model);
     setEffort((a.effort || "") as EffortLevel | "");
-    setAutoEffort(a.autoEffort ?? true);
     setCodexAppsOverride(a.codexApps ?? null);
     setMaxOutputTokens(a.maxOutputTokens ?? 0);
     setResponseLanguage(a.responseLanguage ?? "");
@@ -390,6 +402,7 @@ export function AgentSettings() {
     setTTSProvider(a.tts?.provider === "grok" ? "grok" : "gemini");
     setTTSModel(a.tts?.model ?? "");
     setTTSVoice(a.tts?.voice ?? "");
+    setTTSCustomVoiceDraft(null);
     setTTSStylePrompt(a.tts?.stylePrompt ?? "");
   };
   // Ref so the load effect (deps: [id]) can call the latest hydrate
@@ -723,7 +736,6 @@ export function AgentSettings() {
           publicProfileOverride,
           model,
           effort,
-          autoEffort,
           codexApps:
             codexAppsOverride !== null && codexAppsOverride !== agent?.codexApps
               ? codexAppsOverride
@@ -1311,7 +1323,6 @@ export function AgentSettings() {
       publicProfileOverride !== (agent.publicProfileOverride ?? false) ||
       model.trim() !== agent.model ||
       (supportsEffort(tool) && effort !== ((agent.effort || "") as EffortLevel | "")) ||
-      autoEffort !== (agent.autoEffort ?? true) ||
       (isCodexCLITool(tool) && codexAppsOverride !== (agent.codexApps ?? null)) ||
       (supportsMaxOutputTokens(tool) && maxOutputTokens !== (agent.maxOutputTokens ?? 0)) ||
       tool.trim() !== agent.tool ||
@@ -1767,15 +1778,6 @@ export function AgentSettings() {
 
             <EffortPicker tool={tool} effort={effort} setEffort={setEffort} model={model} />
 
-            {supportsAutoEffort(tool) && (
-              <ToggleRow
-                checked={autoEffort}
-                onChange={setAutoEffort}
-                title={t("settings.autoEffort")}
-                desc={t("settings.autoEffortDesc")}
-              />
-            )}
-
             {supportsMaxOutputTokens(tool) && (
               <Field label={t("settings.maxOutputTokens")} help={t("settings.maxOutputTokensDesc")}>
                 <div className="w-36">
@@ -2004,6 +2006,7 @@ export function AgentSettings() {
                     setTTSProvider(p);
                     // Voice ids don't cross providers — reset to default.
                     setTTSVoice("");
+                    setTTSCustomVoiceDraft(null);
                     setTTSPreviewError("");
                   }}
                 >
@@ -2043,7 +2046,13 @@ export function AgentSettings() {
                 }
                 error={ttsPreviewError || undefined}
               >
-                <Select value={ttsVoice} onChange={(e) => setTTSVoice(e.target.value)}>
+                <Select
+                  value={ttsVoice}
+                  onChange={(e) => {
+                    setTTSVoice(e.target.value);
+                    setTTSCustomVoiceDraft(null);
+                  }}
+                >
                   {ttsProvider === "grok" ? (
                     <>
                       <option value="">
@@ -2065,10 +2074,73 @@ export function AgentSettings() {
                           {v.name} ({v.gender || "?"}) — {v.trait}
                         </option>
                       ))}
+                      {geminiCustomVoice && (
+                        <option value={ttsVoice}>
+                          {ttsVoice} ({t("settings.customVoiceOption")})
+                        </option>
+                      )}
                     </>
                   )}
                 </Select>
               </Field>
+
+              {ttsProvider === "gemini" && (
+                <Field label={t("settings.customVoiceId")} help={t("settings.customVoiceIdHelp")}>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      mono
+                      value={ttsCustomVoiceDraft ?? (geminiCustomVoice ? ttsVoice : "")}
+                      onChange={(e) => {
+                        setTTSCustomVoiceDraft(e.target.value);
+                        setTTSVoice(e.target.value.trim());
+                      }}
+                      placeholder="ja-jp-assistant-3 / voice_..."
+                      maxLength={128}
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                    />
+                    <Button
+                      type="button"
+                      onClick={() =>
+                        playPreview(ttsVoice || ttsCapability?.defaults.voice || "Kore")
+                      }
+                      disabled={!ttsCapability}
+                      className="shrink-0 whitespace-nowrap"
+                    >
+                      {ttsPreviewVoice === (ttsVoice || ttsCapability?.defaults.voice || "Kore")
+                        ? t("settings.playing")
+                        : t("settings.preview")}
+                    </Button>
+                  </div>
+                </Field>
+              )}
+
+              <Field
+                label={t("settings.previewText")}
+                help={t("settings.previewTextHelp")}
+              >
+                <Input
+                  value={ttsPreviewText}
+                  onChange={(e) => setTTSPreviewText(e.target.value)}
+                  placeholder={t("settings.previewTextPlaceholder")}
+                  maxLength={800}
+                />
+              </Field>
+
+              {ttsProvider === "gemini" && (
+                <GeminiVoiceStudio
+                  currentVoice={ttsVoice}
+                  previewVoice={ttsPreviewVoice}
+                  onSelectVoice={(voiceId) => {
+                    setTTSVoice(voiceId);
+                    setTTSCustomVoiceDraft(null);
+                  }}
+                  onPreviewVoice={(voiceId) => {
+                    void playPreview(voiceId);
+                  }}
+                />
+              )}
 
               {/* All-voices preview grid — lets the user audition every voice
                   without leaving the settings page. Each row stays compact
@@ -2084,6 +2156,7 @@ export function AgentSettings() {
                       key={v.name}
                       onClick={() => {
                         setTTSVoice(v.name);
+                        setTTSCustomVoiceDraft(null);
                         playPreview(v.name);
                       }}
                       className={`flex items-center justify-between rounded-md px-2 py-1.5 text-left text-[12px] hover:bg-hover ${
@@ -2152,7 +2225,7 @@ export function AgentSettings() {
                   mono
                   value={ttsStylePrompt}
                   onChange={(e) => setTTSStylePrompt(e.target.value)}
-                  placeholder={ttsCapability?.defaults.stylePrompt ?? t("settings.stylePromptPlaceholder")}
+                  placeholder={t("settings.stylePromptPlaceholder")}
                   rows={3}
                   maxLength={500}
                 />

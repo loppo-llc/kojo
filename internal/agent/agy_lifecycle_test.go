@@ -107,8 +107,9 @@ func TestAgyManagerResetAndRewindClearNativeSessions(t *testing.T) {
 			if got := readAgyConversationID(dir, ""); got != "" {
 				t.Errorf("main ref survived %s: %s", action, got)
 			}
-			if agyCanResumeSession(a.ID, "slack:C:1") {
-				t.Errorf("thread can resume after %s", action)
+			// A rewind is main-chat only: the keyed conversation stays.
+			if got, want := agyCanResumeSession(a.ID, "slack:C:1"), action == "rewind"; got != want {
+				t.Errorf("thread resumable after %s = %v, want %v", action, got, want)
 			}
 		})
 	}

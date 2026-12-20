@@ -171,6 +171,38 @@ func findGrokSessionCut(eventsPath string, since time.Time) (grokSessionCut, err
 	return grokSessionCut{}, nil
 }
 
+// grokKeyedRefUsesSession reports whether any keyed (thread / Slack) grok
+// ref points at sessionID, or whether the keyed refs could not be inspected.
+func grokKeyedRefUsesSession(agentDirPath, sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	refDir := grokThreadRefDir(agentDirPath)
+	if serr := geminiRefuseSymlinks(refDir); serr != nil {
+		return true
+	}
+	entries, err := os.ReadDir(refDir)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		body, rerr := readAgyStateFile(filepath.Join(refDir, e.Name()))
+		if rerr != nil {
+			if os.IsNotExist(rerr) {
+				continue
+			}
+			return true
+		}
+		if strings.TrimSpace(string(body)) == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
 // truncateGrokSessions trims every grok session under the agent's cwd back
 // to the last turn that started before `since`, preserving the conversation
 // prefix (and therefore the agent's context) instead of dropping the
@@ -184,11 +216,48 @@ func findGrokSessionCut(eventsPath string, since time.Time) (grokSessionCut, err
 // Best-effort across sessions: a per-session failure is logged by the
 // caller via the returned error while the remaining sessions still get
 // trimmed.
-func truncateGrokSessions(agentID string, since time.Time, logger *slog.Logger) (entriesRemoved, sessionsRemoved, filesRemoved int, err error) {
+// When mainOnly is true (a rewind), only the main session is trimmed; if
+// any keyed ref shares that session (or keyed refs cannot be inspected),
+// the shared history is left untouched and only the main ref is removed.
+func truncateGrokSessions(agentID string, since time.Time, mainOnly bool, logger *slog.Logger) (entriesRemoved, sessionsRemoved, filesRemoved int, err error) {
 	release := lockGrokSessionTransfer(agentID)
 	defer release()
 
 	dir := agentDir(agentID)
+	var mainID string
+	if mainOnly {
+		mainFile := grokSessionIDFile(dir)
+		if serr := geminiRefuseSymlinks(filepath.Dir(mainFile)); serr != nil {
+			return 0, 0, 0, fmt.Errorf("grok: refusing to truncate main session: %w", serr)
+		}
+		body, rerr := readAgyStateFile(mainFile)
+		if rerr != nil {
+			if os.IsNotExist(rerr) {
+				return 0, 0, 0, nil
+			}
+			// Main ref exists but could not be read: leave native history
+			// untouched and still drop the main ref so a later turn cannot
+			// resume the rewound conversation.
+			if rmErr := os.Remove(mainFile); rmErr != nil && !os.IsNotExist(rmErr) {
+				return 0, 0, 0, fmt.Errorf("grok: read main session ref (%w); %w: %w", rerr, errMainRefRemoveFailed, rmErr)
+			}
+			return 0, 0, 0, fmt.Errorf("grok: read main session ref: %w", rerr)
+		}
+		mainID = strings.TrimSpace(string(body))
+		if !isGrokSessionID(mainID) {
+			if rmErr := os.Remove(mainFile); rmErr != nil && !os.IsNotExist(rmErr) {
+				return 0, 0, 0, fmt.Errorf("grok: %w: %w", errMainRefRemoveFailed, rmErr)
+			}
+			return 0, 0, 0, nil
+		}
+		if grokKeyedRefUsesSession(dir, mainID) {
+			if rerr := os.Remove(mainFile); rerr != nil && !os.IsNotExist(rerr) {
+				return 0, 0, 0, fmt.Errorf("grok: %w: %w", errMainRefRemoveFailed, rerr)
+			}
+			return 0, 0, 0, nil
+		}
+	}
+
 	sessionsDir := grokSessionDir(dir)
 	if sessionsDir == "" {
 		return 0, 0, 0, nil
@@ -204,6 +273,9 @@ func truncateGrokSessions(agentID string, since time.Time, logger *slog.Logger) 
 	dropped := map[string]bool{}
 	for _, e := range entries {
 		if !e.IsDir() || !isGrokSessionID(e.Name()) {
+			continue
+		}
+		if mainOnly && e.Name() != mainID {
 			continue
 		}
 		sub := filepath.Join(sessionsDir, e.Name())
@@ -229,8 +301,16 @@ func truncateGrokSessions(agentID string, since time.Time, logger *slog.Logger) 
 	// old wholesale-drop behaviour lose context even when the prefix
 	// would have survived.
 	if len(dropped) > 0 {
-		if perr := clearGrokSessionRefsIn(dir, dropped); perr != nil && err == nil {
-			err = perr
+		var perr error
+		if mainOnly {
+			if rerr := os.Remove(grokSessionIDFile(dir)); rerr != nil && !os.IsNotExist(rerr) {
+				perr = fmt.Errorf("grok: %w: %w", errMainRefRemoveFailed, rerr)
+			}
+		} else {
+			perr = clearGrokSessionRefsIn(dir, dropped)
+		}
+		if perr != nil {
+			err = errors.Join(err, perr)
 		}
 	}
 	return entriesRemoved, sessionsRemoved, filesRemoved, err

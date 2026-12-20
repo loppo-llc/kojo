@@ -347,6 +347,14 @@ const messages = {
     ja: "{name} との新規スレッド",
     en: "New thread with {name}",
   },
+  "dash.collapseThreads": {
+    ja: "{name} のスレッドを折りたたむ ({count})",
+    en: "Collapse threads for {name} ({count})",
+  },
+  "dash.expandThreads": {
+    ja: "{name} のスレッドを展開 ({count})",
+    en: "Expand threads for {name} ({count})",
+  },
   "dash.plusGroup": { ja: "+ グループ", en: "+ Group" },
   "dash.newSession": { ja: "新規セッション", en: "New session" },
   "dash.remove": { ja: "削除", en: "Remove" },
@@ -432,9 +440,9 @@ const messages = {
     ja: "このエージェントのキューが満杯 (最大100件) — キューを1件取り消すか、端末の復帰を待って。",
     en: "Queue is full for this agent (100 messages max) — cancel a queued message or wait for the device to reconnect.",
   },
-  "chat.xaiKeyMissing": {
-    ja: "xAI API キーが未設定。設定画面で登録して。",
-    en: "xAI API key is not set. Register it in Settings.",
+  "chat.sttKeyMissing": {
+    ja: "音声入力の API キーが未設定。設定画面で登録して。",
+    en: "No API key for voice input. Register one in Settings.",
   },
   "chat.holderPeerOffline": {
     ja: "ホストピアがオフライン",
@@ -520,11 +528,6 @@ const messages = {
   "settings.inj.status.desc": {
     ja: "エージェントのステータスブロック",
     en: "Agent status block",
-  },
-  "settings.inj.diary_notes.label": { ja: "日誌ノート", en: "Diary Notes" },
-  "settings.inj.diary_notes.desc": {
-    ja: "最近の活動日誌 (セッション開始時・圧縮直後のみ)",
-    en: "Recent activity diary (session start and right after compaction only)",
   },
   "settings.inj.memory_search.label": { ja: "メモリ検索", en: "Memory Search" },
   "settings.inj.memory_search.desc": {
@@ -652,11 +655,6 @@ const messages = {
   },
 
   // ── AgentSettings: Model & Tools ──
-  "settings.autoEffort": { ja: "自動 Effort", en: "Auto Effort" },
-  "settings.autoEffortDesc": {
-    ja: "タスクの難易度に応じて毎ターンの effort を自動で選ぶ。Effort 設定は上限 / フォールバックになる。",
-    en: "Pick per-turn effort automatically based on task difficulty; the Effort setting becomes the ceiling/fallback.",
-  },
   "settings.maxOutputTokens": { ja: "最大出力トークン", en: "Max output tokens" },
   "field.toolGeminiCliHelp": {
     ja: "gemini-agy は Antigravity CLI (agy、gemini-cli の後継) を動かす。agy のインストールと、このホストのターミナルで一度 `agy` を起動して Google アカウントでサインインしておくことが必要。",
@@ -809,8 +807,8 @@ const messages = {
   },
   "settings.stylePrompt": { ja: "スタイルプロンプト", en: "Style Prompt" },
   "settings.stylePromptHelpText": {
-    ja: "テキストの前に付ける自由記述プロンプト。[whispers]、[excited]、[laughs] などの音声タグをインラインで埋め込める。",
-    en: "Free-form prompt prepended to the text. Audio tags such as [whispers], [excited], [laughs] can be embedded inline.",
+    ja: "読み上げ全体の話し方を自由記述で指定する。空欄ならスタイル指定なし。笑い・ため息・間などは本文中に <laugh>、<sigh>、<short pause> のような英語タグで書く。",
+    en: "Free-form delivery instruction for the whole line. Leave empty for no style. Put laughs, sighs and pauses in the text itself as English tags such as <laugh>, <sigh>, <short pause>.",
   },
   "settings.stylePromptReference": { ja: "参考: ", en: "Reference: " },
   "settings.stylePromptGuide": {
@@ -818,9 +816,99 @@ const messages = {
     en: "Gemini TTS prompt guide",
   },
   "settings.stylePromptPlaceholder": {
-    ja: "落ち着いた日本語で、淡々と短く読み上げて。",
-    en: "Read in calm Japanese, plainly and briefly.",
+    ja: "空欄ならスタイル指定なし (声そのままで読む)。例: 落ち着いた日本語で、淡々と短く読み上げて。",
+    en: "Leave empty for no style (the voice reads as is). e.g. Read in calm Japanese, plainly and briefly.",
   },
+  "settings.customVoiceId": { ja: "カスタム voice ID", en: "Custom voice ID" },
+  "settings.customVoiceIdHelp": {
+    ja: "上のリストに無い voice を使うときに入れる。Extended Voice Library の id (例: ja-jp-assistant-3)、Voice Design / Replication で作った voice_... や voicekey_...。入れるとリストより優先。",
+    en: "For a voice not in the list above: an Extended Voice Library id (e.g. ja-jp-assistant-3) or a Voice Design / Replication voice (voice_..., voicekey_...). Overrides the list.",
+  },
+  "settings.customVoiceOption": { ja: "カスタム", en: "custom" },
+  "settings.previewText": { ja: "試聴テキスト", en: "Preview text" },
+  "settings.previewTextPlaceholder": {
+    ja: "空欄なら既定文で試聴: テスト。これは音声サンプルです。設定で選んだ声でしゃべってる。",
+    en: "Leave empty for default sample text (max 800 chars)",
+  },
+  "settings.previewTextHelp": {
+    ja: "上のプレビュー・カスタム voice ID 試聴・Voice Design 後の自動試聴で読み上げるセリフ（未入力時は既定の日本語サンプル文）。",
+    en: "Line read by Preview, custom voice ID audition, and post-design preview (uses the default Japanese sample when empty).",
+  },
+  "settings.voiceStudio.summary": {
+    ja: "Voice Design・カスタムボイス・拡張ライブラリ",
+    en: "Voice Design, Custom Voices & Extended Library",
+  },
+  "settings.voiceStudio.tabDesign": { ja: "Voice Design 生成", en: "Voice Design" },
+  "settings.voiceStudio.tabCustom": { ja: "作成済みカスタム", en: "Custom Voices" },
+  "settings.voiceStudio.tabLibrary": { ja: "拡張ライブラリ検索", en: "Extended Library" },
+  "settings.voiceStudio.displayName": { ja: "表示名", en: "Display name" },
+  "settings.voiceStudio.displayNamePlaceholder": {
+    ja: "例: クールな女性 v1",
+    en: "e.g. Cool narrator v1",
+  },
+  "settings.voiceStudio.gender": { ja: "性別", en: "Gender" },
+  "settings.voiceStudio.genderAny": { ja: "指定なし", en: "Any" },
+  "settings.voiceStudio.genderFemale": { ja: "女性 (female)", en: "Female" },
+  "settings.voiceStudio.genderMale": { ja: "男性 (male)", en: "Male" },
+  "settings.voiceStudio.genderNeutral": { ja: "中性 (neutral)", en: "Neutral" },
+  "settings.voiceStudio.languageCode": { ja: "言語コード", en: "Language code" },
+  "settings.voiceStudio.baseVoice": {
+    ja: "ベース音声（任意・Voice Remixing）",
+    en: "Base voice (optional, Voice Remixing)",
+  },
+  "settings.voiceStudio.baseVoicePlaceholder": {
+    ja: "空欄でゼロから生成 / 既存 ID (Kore, ja-jp-..., voice_...)",
+    en: "Empty to design from scratch / existing ID (Kore, ja-jp-..., voice_...)",
+  },
+  "settings.voiceStudio.useCurrentVoice": { ja: "現在の音声を入れる", en: "Use current" },
+  "settings.voiceStudio.prompt": { ja: "声の説明プロンプト", en: "Voice description prompt" },
+  "settings.voiceStudio.promptPlaceholder": {
+    ja: "年齢・声質・ピッチ・話し方などを記述（英語または日本語）。一時的な感情ではなくキャラ固有の声質を書く。",
+    en: "Describe age, timbre, pitch, accent, and baseline cadence (focus on permanent voice traits, not transient emotions).",
+  },
+  "settings.voiceStudio.designButton": {
+    ja: "生成して日本語で試聴",
+    en: "Generate & Preview",
+  },
+  "settings.voiceStudio.designing": { ja: "生成中...", en: "Generating..." },
+  "settings.voiceStudio.created": {
+    ja: "生成完了: {id}（音声欄にセット済み）",
+    en: "Created: {id} (applied to voice field)",
+  },
+  "settings.voiceStudio.customNote": {
+    ja: "Gemini プロジェクトのカスタムボイス上限は 200 個。不要な voice_... はここから削除できる。",
+    en: "Gemini projects can store up to 200 custom voices. Delete unused voice_... entries here.",
+  },
+  "settings.voiceStudio.refresh": { ja: "更新", en: "Refresh" },
+  "settings.voiceStudio.loading": { ja: "読み込み中...", en: "Loading..." },
+  "settings.voiceStudio.emptyCustom": {
+    ja: "作成済みのカスタムボイスはまだない。",
+    en: "No custom voices found.",
+  },
+  "settings.voiceStudio.emptyLibrary": {
+    ja: "条件に合う音声が見つからない。",
+    en: "No voices matched the filter.",
+  },
+  "settings.voiceStudio.pitch": { ja: "ピッチ", en: "Pitch" },
+  "settings.voiceStudio.pitchAny": { ja: "すべて", en: "Any" },
+  "settings.voiceStudio.pitchHigh": { ja: "高め (high)", en: "High" },
+  "settings.voiceStudio.pitchMedium": { ja: "中 (medium)", en: "Medium" },
+  "settings.voiceStudio.pitchLow": { ja: "低め (low)", en: "Low" },
+  "settings.voiceStudio.searchPlaceholder": {
+    ja: "キーワード検索 (例: warm, calm, doctor)",
+    en: "Keyword search (e.g. warm, calm, doctor)",
+  },
+  "settings.voiceStudio.searchButton": { ja: "検索", en: "Search" },
+  "settings.voiceStudio.select": { ja: "選択", en: "Use" },
+  "settings.voiceStudio.selected": { ja: "選択中", en: "Selected" },
+  "settings.voiceStudio.remix": { ja: "リミックス", en: "Remix" },
+  "settings.voiceStudio.delete": { ja: "削除", en: "Delete" },
+  "settings.voiceStudio.deleting": { ja: "削除中...", en: "Deleting..." },
+  "settings.voiceStudio.deleteConfirm": {
+    ja: "カスタムボイス「{name}」({id}) を Gemini プロジェクトから完全に削除する？",
+    en: "Permanently delete custom voice \"{name}\" ({id}) from your Gemini project?",
+  },
+  "settings.voiceStudio.loadMore": { ja: "さらに読み込む", en: "Load more" },
   "settings.ffmpegWarn": {
     ja: "ffmpeg が見つからない — WAV 出力のみ。ffmpeg を入れると Opus/MP3 (はるかに小さい) が使える。",
     en: "ffmpeg not detected — only WAV output is available. Install ffmpeg to enable Opus/MP3 (much smaller).",
@@ -1007,6 +1095,10 @@ const messages = {
     ja: "転移時にスキップされたファイル: {count}件",
     en: "Files skipped during transfer: {count}",
   },
+  "chat.attentionDismissFailed": {
+    ja: "呼び出しを閉じられませんでした",
+    en: "Could not dismiss the call",
+  },
   "skips.dismissFailed": {
     ja: "警告を閉じられませんでした",
     en: "Could not dismiss the warning",
@@ -1035,6 +1127,21 @@ const messages = {
     en: "This video format cannot be played in the browser.",
   },
   "media.download": { ja: "ダウンロード", en: "Download" },
+  "textPreview.raw": { ja: "ソース", en: "Raw" },
+  "textPreview.rendered": { ja: "表示", en: "Rendered" },
+  "textPreview.binary": {
+    ja: "テキストとして表示できない。ダウンロードして開いて。",
+    en: "This file can't be shown as text. Download it instead.",
+  },
+  "textPreview.loadFailed": { ja: "読み込みに失敗した: {error}", en: "Failed to load: {error}" },
+  "textPreview.truncated": {
+    ja: "先頭 {size} だけ表示してる。全文はダウンロードして。",
+    en: "Showing the first {size} only. Download for the full file.",
+  },
+  "textPreview.tableTruncated": {
+    ja: "表が大きすぎるから一部だけ表示してる。全体はソース表示かダウンロードで。",
+    en: "Table is too large; showing part of it. Use Raw or download for the rest.",
+  },
 
   // ── StreamingMessage / ChatMessage ──
   "stream.thinking": { ja: "思考中…", en: "Thinking…" },
@@ -1197,6 +1304,10 @@ const messages = {
   "attach.imageUnavailable": {
     ja: "画像を取得できない",
     en: "image unavailable",
+  },
+  "attach.previewTitle": {
+    ja: "{name} をプレビュー",
+    en: "Preview {name}",
   },
   "attach.downloadTitle": {
     ja: "{name} をダウンロード",
@@ -1552,8 +1663,8 @@ const messages = {
   // ── GlobalSettings sections ──
   "gs.apiKeys": { ja: "API キー", en: "API Keys" },
   "gs.apiKeysDesc": {
-    ja: "API キーの暗号化ストレージ。埋め込み・画像生成・音声入力・effort 判定に使う。",
-    en: "Encrypted storage for API keys. Used for embedding, image generation, voice input, and effort classification.",
+    ja: "API キーの暗号化ストレージ。埋め込み・画像生成・音声入力に使う。",
+    en: "Encrypted storage for API keys. Used for embedding, image generation, and voice input.",
   },
   "gs.configured": { ja: "設定済み", en: "Configured" },
   "gs.usingFallback": { ja: "フォールバックを使用中", en: "Using fallback" },
@@ -1567,11 +1678,6 @@ const messages = {
   },
   "gs.removeOpenaiKey": { ja: "OpenAI API キーを削除", en: "Remove OpenAI API key" },
   "gs.removeXaiKey": { ja: "xAI API キーを削除", en: "Remove xAI API key" },
-  "gs.removeTypesafeKey": { ja: "TypeSafe API キーを削除", en: "Remove TypeSafe API key" },
-  "gs.typesafeHelp": {
-    ja: "Jev によるターンごとの effort 自動判定 (未設定なら claude CLI で判定)",
-    en: "Per-turn auto effort classification with Jev (falls back to the claude CLI when unset)",
-  },
   "gs.save": { ja: "保存", en: "Save" },
   "gs.embeddingModel": { ja: "埋め込みモデル", en: "Embedding Model" },
   "gs.loadingModels": { ja: "モデルを読み込み中...", en: "Loading models..." },
@@ -1616,6 +1722,13 @@ const messages = {
   "gs.restore": { ja: "復元", en: "Restore" },
   "gs.chat": { ja: "チャット", en: "Chat" },
   "gs.sendWithEnter": { ja: "Enter で送信", en: "Send with Enter" },
+  "gs.voiceInput": { ja: "音声入力", en: "Voice input" },
+  "gs.voiceInputHelp": {
+    ja: "チャットのマイク入力に使う文字起こし API。無効にするとマイクボタンを表示しない。API キーを登録したものだけ選べる。",
+    en: "Speech-to-text API for the chat mic. Off hides the mic button. Only providers with an API key can be selected.",
+  },
+  "gs.voiceInputOff": { ja: "無効", en: "Off" },
+  "gs.voiceInputNoKey": { ja: "{name} (API キー未設定)", en: "{name} (no API key)" },
   "gs.enterSendsHelp": {
     ja: "Enter で送信、Shift+Enter で改行",
     en: "Enter to send, Shift+Enter for newline",
@@ -1624,6 +1737,87 @@ const messages = {
     ja: "Ctrl+Enter で送信、Enter で改行",
     en: "Ctrl+Enter to send, Enter for newline",
   },
+  "gs.safety": { ja: "セーフティ", en: "Safety" },
+  "gs.safetyEnable": { ja: "セーフティを有効にする", en: "Turn on safety" },
+  "gs.safetyOffHelp": {
+    ja: "許可したエージェントだけを一覧に表示し、チャットの NG ワードを黒塗りにする。このブラウザの表示だけが変わり、設定もこのブラウザに保存する。",
+    en: "Lists only the agents you allow and blacks out NG words in chats. Only changes what this browser shows, and is saved in this browser.",
+  },
+  "gs.safetyOnHelp": {
+    ja: "有効。許可するエージェントと NG ワードは、オフにすると表示・編集できる。",
+    en: "On. Turn it off to see or edit the allowed agents and NG words.",
+  },
+  "gs.safetyAgents": { ja: "許可するエージェント", en: "Allowed agents" },
+  "gs.safetyAgentsHelp": {
+    ja: "チェックしていないエージェントと、そのエージェントがいるスレッド・グループ DM は一覧に表示しない。外部エージェントがいるグループ DM も表示しない。",
+    en: "Unchecked agents are not listed, nor are the threads and group DMs they are in. Group DMs with an external agent are not listed either.",
+  },
+  "gs.safetyWords": { ja: "NG ワード", en: "NG words" },
+  "gs.safetyWordsHelp": {
+    ja: "1 行に 1 つ。大文字と小文字は区別しない。入力欄の文字と画像は黒塗りにしない。",
+    en: "One per line, ignoring case. Text in input boxes and images are not blacked out.",
+  },
+  "gs.cloudBackup": { ja: "クラウドバックアップ", en: "Cloud Backup" },
+  "gs.cloudBackupDesc": {
+    ja: "kojo の記憶・DB と各社トランスクリプトを毎日暗号化して restic リポジトリへバックアップする。",
+    en: "Encrypt and upload daily restic snapshots of kojo state, SQLite databases, and provider transcripts.",
+  },
+  "gs.cloudBackupEnable": { ja: "自動バックアップを有効にする", en: "Enable daily backup" },
+  "gs.cloudBackupEnableHelp": {
+    ja: "毎日指定時刻 (:15) に実行。起動時に前回の成功から 26 時間超なら 5 分後に自動補完する。",
+    en: "Runs daily at the chosen hour (:15). Catches up 5 minutes after boot if the last success is over 26 hours old.",
+  },
+  "gs.cloudBackupRepo": { ja: "restic リポジトリ", en: "Restic repository" },
+  "gs.cloudBackupRepoHelp": {
+    ja: "S3 互換エンドポイント等（例: s3:https://s3.example.com/bucket/kojo — AWS S3 / Cloudflare R2 / Backblaze B2 / MinIO など）",
+    en: "S3-compatible endpoint or restic repo URL (e.g. s3:https://s3.example.com/bucket/kojo — AWS S3, Cloudflare R2, Backblaze B2, MinIO, etc.)",
+  },
+  "gs.cloudBackupRegion": { ja: "S3 リージョン (任意)", en: "S3 Region (optional)" },
+  "gs.cloudBackupRegionHelp": {
+    ja: "署名にリージョン指定が必要な S3 互換ストレージ向け（AWS_DEFAULT_REGION）。空欄なら自動判定。",
+    en: "Sets AWS_DEFAULT_REGION for S3-compatible providers requiring an explicit signing region. Leave empty for auto-detection.",
+  },
+  "gs.cloudBackupRegionPlaceholder": {
+    ja: "空欄で自動 (例: ap-northeast-1, auto)",
+    en: "Auto (e.g. us-east-1, ap-northeast-1, auto)",
+  },
+  "gs.cloudBackupHour": { ja: "毎日実行時刻 (ローカル)", en: "Daily schedule (local)" },
+  "gs.cloudBackupIncludeTranscripts": {
+    ja: "各社トランスクリプトを含める",
+    en: "Include provider transcripts",
+  },
+  "gs.cloudBackupIncludeTranscriptsHelp": {
+    ja: "Claude / Codex / Gemini / Grok のセッション履歴と SQLite を含める。",
+    en: "Include Claude, Codex, Gemini, and Grok native session transcripts and SQLite databases.",
+  },
+  "gs.cloudBackupRetention": { ja: "世代保持数 (日 / 週 / 月)", en: "Retention (daily / weekly / monthly)" },
+  "gs.cloudBackupKeepDaily": { ja: "日次", en: "Daily" },
+  "gs.cloudBackupKeepWeekly": { ja: "週次", en: "Weekly" },
+  "gs.cloudBackupKeepMonthly": { ja: "月次", en: "Monthly" },
+  "gs.cloudBackupSecrets": { ja: "認証情報 (暗号化保存)", en: "Credentials (encrypted)" },
+  "gs.cloudBackupAccessKey": { ja: "S3 Access Key ID", en: "S3 Access Key ID" },
+  "gs.cloudBackupSecretKey": { ja: "S3 Secret Access Key", en: "S3 Secret Access Key" },
+  "gs.cloudBackupPassword": { ja: "Restic パスワード", en: "Restic password" },
+  "gs.cloudBackupSecretConfigured": {
+    ja: "設定済み（変更する場合のみ入力）",
+    en: "Configured (enter to replace)",
+  },
+  "gs.cloudBackupSecretUnset": { ja: "未設定", en: "Not set" },
+  "gs.cloudBackupStatus": { ja: "最終実行状態", en: "Status" },
+  "gs.cloudBackupRunning": { ja: "バックアップ実行中...", en: "Backup running..." },
+  "gs.cloudBackupLastSuccess": { ja: "最終成功", en: "Last success" },
+  "gs.cloudBackupNever": { ja: "未実行", en: "Never" },
+  "gs.cloudBackupSnapshotId": { ja: "Snapshot ID", en: "Snapshot ID" },
+  "gs.cloudBackupBytesAdded": { ja: "追加容量", en: "Added size" },
+  "gs.cloudBackupNextRun": { ja: "次回予定", en: "Next scheduled" },
+  "gs.cloudBackupResticMissing": {
+    ja: "restic バイナリが見つからない。`/opt/homebrew/bin/restic` または PATH にインストールして。",
+    en: "restic binary not found. Install it in `/opt/homebrew/bin/restic` or on PATH.",
+  },
+  "gs.cloudBackupRunNow": { ja: "今すぐバックアップ", en: "Backup Now" },
+  "gs.cloudBackupStarting": { ja: "開始中...", en: "Starting..." },
+  "gs.cloudBackupSave": { ja: "設定を保存", en: "Save Settings" },
+  "gs.cloudBackupSaving": { ja: "保存中...", en: "Saving..." },
   "gs.system": { ja: "システム", en: "System" },
   "gs.systemDesc": {
     ja: "サーバーをソースから再ビルドするか、稼働中のデーモンを再起動する。再起動は実行中のエージェントターンの完了を待ってから re-exec するので、少し時間がかかることがある。",
@@ -2006,6 +2200,7 @@ const messages = {
   "fdb.noMatches": { ja: "一致なし。", en: "No matches." },
   "fdb.emptyFolder": { ja: "空のフォルダ。", en: "Empty folder." },
   "fdb.renderMd": { ja: "Markdown をレンダリング", en: "Render markdown" },
+  "fdb.renderSvg": { ja: "画像として表示", en: "Show as image" },
   "fdb.showRawSource": { ja: "ソースを表示", en: "Show raw source" },
   "fdb.downloadLower": { ja: "ダウンロード", en: "download" },
   "fdb.downloadInstead": { ja: "代わりにダウンロード", en: "Download instead" },
@@ -2096,8 +2291,8 @@ const messages = {
   "gdm.maxHops": { ja: "最大ホップ数", en: "Max hops" },
   "gdm.hopsUnit": { ja: "ホップ", en: "hops" },
   "gdm.maxHopsTitle": {
-    ja: "リレーの最大ホップ数 (空 = 既定 4、最大 20)",
-    en: "Max relay hops (empty = default 4, max 20)",
+    ja: "リレーの最大ホップ数 (空 = 既定 99、最大 999)",
+    en: "Max relay hops (empty = default 99, max 999)",
   },
   "gdm.clearHistoryTitle": {
     ja: "メッセージ履歴を消去",
@@ -2173,6 +2368,7 @@ const messages = {
   "xa.revoked": { ja: "token 破棄済み", en: "Token revoked" },
   "xa.lastSeen": { ja: "最終接続 {time}", en: "Last seen {time}" },
   "xa.enabled": { ja: "有効", en: "Enabled" },
+  "xa.ratePerMin": { ja: "投稿上限 (/分)", en: "Post limit (/min)" },
   "xa.codeExpires": { ja: "{time} まで有効", en: "Valid until {time}" },
   "xa.codeHelp": {
     ja: "外部ノードで実行すると token が 1 回だけ返る。code は 1 回使うと失効する。",
@@ -2230,6 +2426,51 @@ const messages = {
     ja: "kojo のエージェントと同じように扱う",
     en: "Treat them like any other kojo agent",
   },
+  "xa.push": { ja: "Push 通知", en: "Push" },
+  "xa.pushOn": { ja: "Push ON", en: "Push ON" },
+  "xa.pushOff": { ja: "Push OFF", en: "Push OFF" },
+  "xa.pushKind": { ja: "配信方式", en: "Transport" },
+  "xa.pushKindWebhook": { ja: "Webhook (POST + Bearer JSON)", en: "Webhook (POST + Bearer JSON)" },
+  "xa.pushKindMuseLink": { ja: "Muse Link (直接送信)", en: "Muse Link (direct)" },
+  "xa.pushEnabled": { ja: "Push 通知を有効にする", en: "Enable push notifications" },
+  "xa.pushWebhookUrl": { ja: "Webhook URL", en: "Webhook URL" },
+  "xa.pushWebhookUrlPlaceholder": {
+    ja: "https://... (GrokBot Routine Webhook や MuseKnock など)",
+    en: "https://... (e.g. GrokBot Routine Webhook, MuseKnock)",
+  },
+  "xa.pushBearerToken": { ja: "Bearer Token (任意)", en: "Bearer Token (optional)" },
+  "xa.pushSecretSaved": { ja: "保存済み (空のままなら変更なし)", en: "Saved (leave blank to keep)" },
+  "xa.pushSecretPlaceholder": { ja: "トークンを入力", en: "Enter token" },
+  "xa.pushClearSecret": { ja: "トークンを削除", en: "Clear token" },
+  "xa.pushMuseNodeId": { ja: "Muse Node ID", en: "Muse Node ID" },
+  "xa.pushMuseNodeIdPlaceholder": { ja: "例: homelink-a1b2c3", en: "e.g. homelink-a1b2c3" },
+  "xa.pushMuseSessionId": { ja: "Muse サイドチャット ID (session_id)", en: "Muse Side Chat ID (session_id)" },
+  "xa.pushMuseSessionIdPlaceholder": { ja: "通知先の既存サイドチャット ID", en: "Existing side chat session ID" },
+  "xa.pushMuseVmId": { ja: "Muse VM ID (任意)", en: "Muse VM ID (optional)" },
+  "xa.pushMuseVmIdPlaceholder": { ja: "空欄ならデフォルト VM を使用", en: "Leave blank for default VM" },
+  "xa.pushMuseSdkToken": { ja: "Muse SDK Token (mgst_...)", en: "Muse SDK Token (mgst_...)" },
+  "xa.pushMuseRefreshToken": { ja: "Muse Refresh Token (hatch_refresh:...)", en: "Muse Refresh Token (hatch_refresh:...)" },
+  "xa.pushMuseHelp": {
+    ja: "Muse Gadget SDK の Noise over WebSocket で指定サイドチャットへ直接通知する。トークンは暗号化保存され、自動ローテーションされる。",
+    en: "Delivers directly to the target side chat over Muse Link (Noise over WebSocket). Tokens are stored encrypted and rotated automatically.",
+  },
+  "xa.pushOnlyOffline": { ja: "未接続時のみ送信", en: "Only when offline" },
+  "xa.pushOnlyMentioned": { ja: "メンション時のみ送信", en: "Only when mentioned" },
+  "xa.pushDebounceSec": { ja: "デバウンス (秒)", en: "Debounce (sec)" },
+  "xa.pushMinIntervalSec": { ja: "最小間隔 (秒)", en: "Min interval (sec)" },
+  "xa.pushMaxPerHour": { ja: "上限 (/時間)", en: "Max (/hour)" },
+  "xa.pushSave": { ja: "保存", en: "Save" },
+  "xa.pushTest": { ja: "テスト送信", en: "Test" },
+  "xa.pushRemove": { ja: "Push 設定を削除", en: "Remove push" },
+  "xa.pushRemoveConfirm": {
+    ja: "「{name}」の Push 通知設定と保存済みトークンを削除する?",
+    en: "Remove push settings and stored tokens for \u201c{name}\u201d?",
+  },
+  "xa.pushTestOk": { ja: "送信成功 (HTTP {status} / {ms}ms)", en: "Delivered (HTTP {status} / {ms}ms)" },
+  "xa.pushTestFail": { ja: "送信失敗: {error}", en: "Failed: {error}" },
+  "xa.pushStatusLastOk": { ja: "最終送信 {time}", en: "Last sent {time}" },
+  "xa.pushStatusErr": { ja: "直近エラー: {error}", en: "Last error: {error}" },
+  "xa.pushStatusRate": { ja: "直近1時間 {sent}/{max}", en: "{sent}/{max} in last hour" },
 } satisfies Record<string, Entry>;
 
 export type MessageKey = keyof typeof messages;

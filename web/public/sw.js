@@ -12,7 +12,8 @@ self.addEventListener("push", (event) => {
   let navData = {};
   let renotify = false;
 
-  if (data.type === "agent_chat_done" && data.groupId) {
+  const threadId = data.threadId || data.groupId;
+  if (data.type === "agent_chat_done" && threadId) {
     // Thread reply: separate tag per thread so it neither replaces nor is
     // replaced by the agent's main-chat notification; clicking opens the
     // thread itself.
@@ -20,8 +21,8 @@ self.addEventListener("push", (event) => {
       ? `${data.name || "Agent"} · ${data.threadName}`
       : data.name || "Agent";
     body = data.preview || "Response ready";
-    tag = `kojo-thread-${data.groupId}`;
-    navData = { agentId: data.agentId, groupId: data.groupId };
+    tag = `kojo-thread-${threadId}`;
+    navData = { agentId: data.agentId, threadId };
   } else if (data.type === "agent_chat_done") {
     title = data.name || "Agent";
     body = data.preview || "Response ready";
@@ -32,16 +33,11 @@ self.addEventListener("push", (event) => {
     body = "エージェントが質問への回答を待っています";
     tag = `kojo-agent-${data.agentId}`;
     navData = { agentId: data.agentId };
-    // A second question raised on the same agent while an earlier
-    // notification is still sitting unread would otherwise be silently
-    // folded into the same tag with no re-alert.
     renotify = true;
   } else if (data.type === "agent_attention") {
     title = `呼び出し: ${data.name || "Agent"}`;
     body = data.reason || "エージェントがあなたを呼んでいます";
     tag = `kojo-agent-${data.agentId}`;
-    // Every raise is a deliberate, distinct page — folding a second one
-    // into the first notification silently would defeat the point.
     navData = { agentId: data.agentId };
     renotify = true;
   }
@@ -58,9 +54,10 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const { agentId, groupId } = event.notification.data || {};
-  const url = groupId
-    ? `/groupdms/${encodeURIComponent(groupId)}`
+  const { agentId, threadId, groupId } = event.notification.data || {};
+  const tid = threadId || groupId;
+  const url = tid
+    ? `/threads/${encodeURIComponent(tid)}`
     : agentId
       ? `/agents/${agentId}`
       : "/";

@@ -57,7 +57,7 @@ func (m *Manager) handleSubagentActivity(agentID string, act subagentActivity) b
 // (e.g. it scrolled out, or belongs to a one-shot transcript kojo doesn't
 // persist) — callers treat that as a benign miss.
 func (m *Manager) attachSubagentChildren(agentID, toolUseID string, incoming []ToolUse) error {
-	msgs, err := loadMessages(agentID, subagentBackfillWindow)
+	msgs, err := loadMessagesMentioningToolUse(agentID, toolUseID, subagentBackfillWindow)
 	if err != nil {
 		return err
 	}

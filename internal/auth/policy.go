@@ -108,7 +108,7 @@ func EnforceMiddleware(next http.Handler) http.Handler {
 //  1. Public reads — info, directory, agent list/get, avatar.
 //  2. Self-scoped reads/writes — files, messages, tasks, credentials,
 //     memory, notify sources, group memberships, avatar upload,
-//     persona / metadata patch, PreCompact hook.
+//     persona / metadata patch.
 //     Permitted only when the path's {id} matches the principal.
 //  3. Privileged-cross-agent — delete / reset / checkin / unarchive /
 //     reset-session. Permitted for self by Agent, or for any target by
@@ -140,6 +140,13 @@ func AllowNonOwner(p Principal, method, path string) bool {
 	// without falling through into the agent allowlist.
 	if p.IsExtension() {
 		return allowExtension(p, method, path)
+	}
+
+	// Agent-driven model switch: strictly the agent itself. Checked before
+	// the owner-deputy grant so a deputy cannot change another agent's model
+	// and start a turn on it (the regular PATCH stays for that).
+	if id, sub, ok := SplitAgentIDPath(path); ok && sub == "/model-switch" {
+		return (method == http.MethodGet || method == http.MethodPost) && p.IsAgent() && p.AgentID == id
 	}
 
 	// An owner-deputy holds the Owner's authority over the whole API —
@@ -545,9 +552,6 @@ func isSelfScopedRoute(method, sub string) bool {
 		return method == http.MethodGet || method == http.MethodPost
 	case "/groups":
 		return method == http.MethodGet
-	case "/pre-compact":
-		// PreCompact hook fired by claude-code on the agent's own session.
-		return method == http.MethodPost
 	case "/user-context":
 		// Agent reads/writes its own user.md workspace file. GET surfaces
 		// the in-memory DefaultUserContent template for new agents (no
@@ -562,6 +566,11 @@ func isSelfScopedRoute(method, sub string) bool {
 		// Agent reads/writes its own anchor.md workspace file (the
 		// optional persona anchor appended to the volatile-context tail).
 		return method == http.MethodGet || method == http.MethodPut
+	case "/tts/synthesize":
+		// Agent speaks a line in its own voice (kojo-tts-speak skill)
+		// and gets the audio back with ?raw=1. Self only — synthesis
+		// spends the Owner's provider credit.
+		return method == http.MethodPost
 	case "/checkin-file":
 		// Agent reads/writes its own checkin.md workspace file. GET
 		// surfaces DefaultCheckinContent when checkin.md is absent so

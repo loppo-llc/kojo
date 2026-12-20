@@ -22,30 +22,23 @@ import (
 func pairedExternal(t *testing.T) (*Server, http.Handler, *agent.GroupDM, string, string) {
 	t.Helper()
 	srv, _, h := newExternalTestServer(t)
-	// No real agent turns: notifications to kojo members go nowhere.
-	srv.groupdms.SetOneShotForTesting(func(context.Context, string, string, agent.OneShotOpts) (<-chan agent.ChatEvent, error) {
-		ch := make(chan agent.ChatEvent)
-		close(ch)
-		return ch, nil
-	})
-	// Member-change notifications to the kojo agents run async; let
-	// them settle before the temp config dir is removed.
+	// Member-change notifications to the kojo agents run async as real
+	// Manager.Chat turns that write into the
+	// temp config dir. Drain them the way a restart does before the dir
+	// is removed: quiescing refuses notification goroutines that have
+	// not reached Chat yet (the check and the preparing counter are one
+	// atomic step), and WaitAllChatsIdle covers preparing and busy. The notification turns also leave a real persistent
+	// claude process behind when the CLI is installed; close those
+	// synchronously too. Registered after the Manager.Close cleanup, so
+	// it runs first.
 	t.Cleanup(func() {
-		idle := 0
-		for i := 0; i < 200 && idle < 20; i++ {
-			busy := false
-			for _, g := range srv.groupdms.List() {
-				for _, m := range g.Members {
-					busy = busy || srv.agents.IsBusy(m.AgentID)
-				}
-			}
-			if busy {
-				idle = 0
-			} else {
-				idle++
-			}
-			time.Sleep(50 * time.Millisecond)
+		srv.agents.SetQuiescing(true)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		if err := srv.agents.WaitAllChatsIdle(ctx); err != nil {
+			t.Errorf("drain async notification turns: %v", err)
 		}
+		srv.agents.CloseAllClaudeSessionsSync()
 	})
 	created := ownerCall(t, srv.handleCreateExternalAgent, "POST", `{"name":"Bot A","ratePerMin":3}`, nil)
 	id := created["id"].(string)
@@ -99,13 +92,22 @@ func TestExternalGroupAPI(t *testing.T) {
 	if _, out := xcall(t, h, "GET", "/v1/updates?wait=0", node, tok, ""); len(out["updates"].([]any)) != 0 {
 		t.Fatalf("pending after own post: %v", out)
 	}
-	// stale cursor
-	if rr, out := xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"again","expectedLatestId":"`+um.ID+`"}`); rr.Code != 409 || out["error"] != "stale_expected_id" {
-		t.Fatalf("stale = %d %v", rr.Code, out)
+	// stale cursor (409 conflicts must not consume rate-limit tokens)
+	for i := 0; i < 4; i++ {
+		if rr, out := xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"again","expectedLatestId":"`+um.ID+`"}`); rr.Code != 409 || out["error"] != "stale_expected_id" {
+			t.Fatalf("stale #%d = %d %v", i, rr.Code, out)
+		}
 	}
-	// rate limit (3/min; 2 used)
-	xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"x","expectedLatestId":"bogus"}`)
-	if rr, _ := xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"x","expectedLatestId":"bogus"}`); rr.Code != 429 || rr.Header().Get("Retry-After") == "" {
+	// rate limit (3/min; 1 post used above → 2 more succeed, 4th returns 429)
+	lastID := out["id"].(string)
+	for i := 0; i < 2; i++ {
+		rr, posted := xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"ok","expectedLatestId":"`+lastID+`"}`)
+		if rr.Code != 200 {
+			t.Fatalf("post #%d = %d %s", i+2, rr.Code, rr.Body.String())
+		}
+		lastID = posted["id"].(string)
+	}
+	if rr, _ := xcall(t, h, "POST", "/v1/groups/"+g.ID+"/messages", node, tok, `{"content":"over","expectedLatestId":"`+lastID+`"}`); rr.Code != 429 || rr.Header().Get("Retry-After") == "" {
 		t.Fatalf("rate = %d", rr.Code)
 	}
 

@@ -71,9 +71,9 @@ func TestHandleHandoffArrivalContinuationRejectsDifferentSigner(t *testing.T) {
 }
 
 func TestHandleHandoffArrivalContinuationAcceptsHubOwnerWithMatchingPeerID(t *testing.T) {
-	srv, gdm, group, _ := newGroupDMHandlerTestServer(t)
+	srv, _, group, _ := newGroupDMHandlerTestServer(t)
 	agentID := group.Members[0].AgentID
-	thread, _, err := gdm.FindOrCreateDM([]string{agentID})
+	thread, err := srv.threads.Create(agentID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,16 +81,16 @@ func TestHandleHandoffArrivalContinuationAcceptsHubOwnerWithMatchingPeerID(t *te
 		t.Fatal(err)
 	}
 	reservation := &fakeArrivalReservation{started: make(chan struct{}, 1)}
-	capability := srv.mintHandoffArrivalCapability(agentID, "groupdm:"+thread.ID, reservation)
+	capability := srv.mintHandoffArrivalCapability(agentID, thread.SessionKey, reservation)
 	if err := srv.bindHandoffArrivalCapability(handoffArrivalBindRequest{
 		SourceDeviceID: "source", TargetDeviceID: "holder", AgentID: agentID, OpID: "op_1",
-		SessionKey: "groupdm:" + thread.ID, Capability: capability,
+		SessionKey: thread.SessionKey, Capability: capability,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(handoffArrivalRequest{
 		HolderDeviceID: "holder", AgentID: agentID, OpID: "op_1",
-		SessionKey: "groupdm:" + thread.ID, SourceDeviceID: "source", Capability: capability,
+		SessionKey: thread.SessionKey, SourceDeviceID: "source", Capability: capability,
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/peers/handoff/arrival", bytes.NewReader(body))
 	req = authedRequest(req, auth.Principal{Role: auth.RoleOwner, PeerID: "holder"})
@@ -121,9 +121,9 @@ func TestHandleHandoffArrivalContinuationRejectsStaleHolder(t *testing.T) {
 }
 
 func TestHandleHandoffArrivalContinuationConsumesBoundCapability(t *testing.T) {
-	srv, gdm, group, _ := newGroupDMHandlerTestServer(t)
+	srv, _, group, _ := newGroupDMHandlerTestServer(t)
 	agentID := group.Members[0].AgentID
-	thread, _, err := gdm.FindOrCreateDM([]string{agentID})
+	thread, err := srv.threads.Create(agentID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,16 +132,16 @@ func TestHandleHandoffArrivalContinuationConsumesBoundCapability(t *testing.T) {
 	}
 	started := make(chan struct{}, 1)
 	reservation := &fakeArrivalReservation{started: started}
-	capability := srv.mintHandoffArrivalCapability(agentID, "groupdm:"+thread.ID, reservation)
+	capability := srv.mintHandoffArrivalCapability(agentID, thread.SessionKey, reservation)
 	if err := srv.bindHandoffArrivalCapability(handoffArrivalBindRequest{
 		SourceDeviceID: "source", TargetDeviceID: "holder", AgentID: agentID, OpID: "op_1",
-		SessionKey: "groupdm:" + thread.ID, Capability: capability,
+		SessionKey: thread.SessionKey, Capability: capability,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(handoffArrivalRequest{
 		HolderDeviceID: "holder", AgentID: agentID, OpID: "op_1",
-		SessionKey: "groupdm:" + thread.ID, SourceDeviceID: "source", Capability: capability,
+		SessionKey: thread.SessionKey, SourceDeviceID: "source", Capability: capability,
 	})
 	call := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/peers/handoff/arrival", bytes.NewReader(body))

@@ -26,6 +26,7 @@ import (
 	"github.com/loppo-llc/kojo/internal/agent"
 	"github.com/loppo-llc/kojo/internal/auth"
 	"github.com/loppo-llc/kojo/internal/blob"
+	"github.com/loppo-llc/kojo/internal/cloudbackup"
 	"github.com/loppo-llc/kojo/internal/configdir"
 	"github.com/loppo-llc/kojo/internal/eventbus"
 	"github.com/loppo-llc/kojo/internal/notify"
@@ -102,6 +103,12 @@ func main() {
 	cleanKeepLatest := flag.Int("clean-keep-latest", 3, "with --clean snapshots: always keep at least N most-recent successful snapshots regardless of age")
 	cleanForce := flag.Bool("clean-force", false, "with --clean v0: skip the v0-manifest divergence guard (operator has confirmed v0 was edited post-migration)")
 	cleanMinAgeDays := flag.Int("clean-min-age-days", 7, "with --clean v0-trash: only purge trash dirs whose timestamp is older than N days (default 7; pass 0 to purge every age, which defeats the soft-delete recovery window)")
+	_ = flag.Bool("restore-cloud-backup", false, "restore an encrypted restic cloud backup snapshot (supports --snapshot <id|latest> and --target-dir <empty-dir>)")
+	_ = flag.String("target-dir", "", "with --restore-cloud-backup: restore into an empty directory without touching live configdir")
+
+	if hasRestoreCloudBackupFlag(os.Args[1:]) {
+		os.Exit(runRestoreCloudBackupFromArgs(os.Args[1:]))
+	}
 
 	flag.Parse()
 
@@ -364,6 +371,8 @@ func main() {
 	}
 	groupDMMgr := agent.NewGroupDMManager(agentMgr, logger)
 	agentMgr.SetGroupDMManager(groupDMMgr)
+	threadMgr := agent.NewThreadManager(agentMgr, logger)
+	agentMgr.SetThreadManager(threadMgr)
 
 	// --no-auth is dev-only — refuse to bypass auth on the public Tailscale
 	// listener where another user could reach the API directly.
@@ -1012,6 +1021,17 @@ func main() {
 	updateClient := selfupdate.NewClient(version)
 	updateChecker := selfupdate.NewChecker(updateClient, version, logger)
 
+	var cloudBackupMgr *cloudbackup.Manager
+	if !*peerMode && agentMgr != nil && agentMgr.Store() != nil {
+		cloudBackupMgr = cloudbackup.NewManager(cloudbackup.ManagerOptions{
+			Store:       agentMgr.Store(),
+			KEK:         pendingSyncKEK,
+			ConfigDir:   resolvedDir,
+			KojoVersion: version,
+			Logger:      logger,
+		})
+	}
+
 	srv := server.New(server.Config{
 		Addr:           fmt.Sprintf(":%d", *port),
 		DevMode:        *dev,
@@ -1021,6 +1041,7 @@ func main() {
 		NotifyManager:  notifyMgr,
 		AgentManager:   agentMgr,
 		GroupDMManager: groupDMMgr,
+		ThreadManager:  threadMgr,
 		BlobStore:      blobStore,
 		EventBus:       bus,
 		Store:          agentMgr.Store(),
@@ -1049,6 +1070,7 @@ func main() {
 		// every caller to Guest and 403 the API).
 		Unsafe:        *unsafePeer || *noAuth,
 		UpdateChecker: updateChecker,
+		CloudBackup:   cloudBackupMgr,
 	})
 	if *unsafePeer {
 		logger.Warn("kojo: --unsafe set; tailnet identity disabled. Inter-peer endpoints are open to anyone reachable on the listener.")
@@ -1361,10 +1383,6 @@ func main() {
 	// when an agent was reclaimed (reclaim_notice.go).
 	srv.StartReclaimNoticeLoop(ctx)
 
-	// Periodic GitHub Releases check. Skipped for dev/unparseable
-	// stamps (never auto-notify against a dirty describe), operator
-	// opt-out, or env kill-switch. The checker itself is still on
-	// server.Config so the HTTP endpoints can CheckNow/Apply on demand.
 	// Periodic extension update check (and auto-update for packages
 	// that opted in). Separate kill-switch from the binary check: the
 	// remotes it talks to are the ones the operator installed from.
@@ -1374,6 +1392,10 @@ func main() {
 		srv.StartExtensionUpdateLoop(ctx)
 	}
 
+	// Periodic GitHub Releases check. Skipped for dev/unparseable
+	// stamps (never auto-notify against a dirty describe), operator
+	// opt-out, or env kill-switch. The checker itself is still on
+	// server.Config so the HTTP endpoints can CheckNow/Apply on demand.
 	if *noUpdateCheck || os.Getenv("KOJO_NO_UPDATE_CHECK") == "1" {
 		logger.Info("selfupdate: periodic check disabled by flag or KOJO_NO_UPDATE_CHECK")
 	} else if _, err := selfupdate.ParseVersion(version); err != nil {
@@ -1642,7 +1664,7 @@ func main() {
 
 		// get tailscale addresses for display. Display only — the agent
 		// API base is wired further below to the local auth listener so
-		// system prompts / PreCompact curl examples point Bearer-required.
+		// system prompt curl examples point Bearer-required.
 		fmt.Fprintf(os.Stderr, "\n  kojo v%s running at:\n\n", version)
 		lc, lcErr := tsServer.LocalClient()
 		if lcErr != nil {
@@ -1736,7 +1758,7 @@ func main() {
 		authAddr := authLn.Addr().String()
 		agentAPIBase := "http://" + authAddr
 		agent.SetKojoAPIBase(agentAPIBase)
-		// Group DM / PreCompact / system-prompt curl examples must hit
+		// Group DM / system-prompt curl examples must hit
 		// the auth listener so the agent's Bearer is honored. The
 		// Tailscale listener is for the user UI only.
 		groupDMMgr.SetAPIBase(agentAPIBase)
@@ -1769,8 +1791,13 @@ func main() {
 	// every listener branch so agent.SetKojoAPIBase is already wired
 	// into the system prompt the woken turn will be built with. The
 	// timestamp fences the consumer to pre-boot markers only.
-	go agentMgr.ConsumeRestartWake(version, time.Now())
+	bootTime := time.Now()
+	go agentMgr.ConsumeRestartWake(version, bootTime)
+	go agentMgr.ConsumeModelSwitchWakes(bootTime)
 	go srv.RunNativeGoalRecovery(ctx)
+	if cloudBackupMgr != nil {
+		cloudBackupMgr.Start(ctx)
+	}
 
 	<-ctx.Done()
 	agentMgr.PreserveNativeGoalsOnShutdown()
@@ -1803,6 +1830,9 @@ func main() {
 	}
 	if blobScrubber != nil {
 		blobScrubber.Stop()
+	}
+	if cloudBackupMgr != nil {
+		cloudBackupMgr.Stop()
 	}
 
 	// Drain HTTP listeners + in-flight handlers BEFORE releasing

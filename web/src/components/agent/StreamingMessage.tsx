@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import type { AgentMessageAttachment } from "../../lib/agentApi";
 import { AgentAvatar } from "./AgentAvatar";
 import { MarkdownRenderer } from "./MarkdownRenderer";
@@ -56,6 +56,12 @@ export function ThinkingBlock({ text, streaming = false }: { text: string; strea
     </div>
   );
 }
+
+// A tool is replaced, never mutated, when it changes, so memo can tell. It
+// has to wrap the conversion, which returns a new object every time.
+const StreamingToolCard = memo(function StreamingToolCard({ tool }: { tool: StreamingTool }) {
+  return <ToolUseCard toolUse={toToolUse(tool)} />;
+});
 
 /** Streaming assistant response in progress — flat (no bubble). */
 interface StreamingMessageProps {
@@ -148,7 +154,7 @@ export function StreamingMessage({
         {toolUses.length > 0 && (
           <div className="mt-2">
             {toolUses.map((tu, i) => (
-              <ToolUseCard key={i} toolUse={toToolUse(tu)} />
+              <StreamingToolCard key={i} tool={tu} />
             ))}
           </div>
         )}

@@ -98,7 +98,6 @@ const LABELS: Record<ContextInjectionKey, string> = {
   todo_api: "Todos",
   attachments: "Attachments",
   status: "Status",
-  diary_notes: "Diary Notes",
   memory_search: "Memory Search",
   recent_conversation: "Recent Conversation",
   persona_anchor: "Persona Anchor",

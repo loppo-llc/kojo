@@ -254,11 +254,11 @@ func TestAllowNonOwner_Whitelist(t *testing.T) {
 		{http.MethodDelete, "/api/v1/agents/ag_x/background-sessions/groupdm:gd_1/tasks/t1", ag, true},
 		{http.MethodDelete, "/api/v1/agents/ag_y/background-sessions/groupdm:gd_1", ag, false},
 		{http.MethodGet, "/api/v1/agents/ag_y/background-sessions", guest, false},
-		// The built-in Slack bot's routes are gone; nothing is allowed
-		// on their paths.
+		// The built-in Slack bot and pre-compact hook routes are gone;
+		// nothing is allowed on their paths.
 		{http.MethodPut, "/api/v1/agents/ag_x/slackbot", ag, false},
 		{http.MethodPost, "/api/v1/agents/ag_x/mcp", ag, false},
-		{http.MethodPost, "/api/v1/agents/ag_x/pre-compact", ag, true},
+		{http.MethodPost, "/api/v1/agents/ag_x/pre-compact", ag, false},
 		// per-agent ws — only self
 		{http.MethodGet, "/api/v1/agents/ag_x/ws", ag, true},
 		{http.MethodGet, "/api/v1/agents/ag_y/ws", ag, false},
@@ -278,6 +278,15 @@ func TestAllowNonOwner_Whitelist(t *testing.T) {
 		{http.MethodGet, "/api/v1/groupdms", priv, false},
 		{http.MethodDelete, "/api/v1/groupdms", ag, false},
 		{http.MethodPatch, "/api/v1/groupdms", ag, false},
+		// threads are strictly Owner-only — agents must never list, create,
+		// inspect, or mutate human↔agent side-threads.
+		{http.MethodGet, "/api/v1/threads", ag, false},
+		{http.MethodGet, "/api/v1/threads", priv, false},
+		{http.MethodPost, "/api/v1/threads", ag, false},
+		{http.MethodPost, "/api/v1/threads", priv, false},
+		{http.MethodGet, "/api/v1/threads/th_1", ag, false},
+		{http.MethodPost, "/api/v1/threads/th_1/messages", ag, false},
+		{http.MethodDelete, "/api/v1/threads/th_1", priv, false},
 		// guest sees only directory/info
 		{http.MethodGet, "/api/v1/info", guest, true},
 		{http.MethodGet, "/api/v1/agents/directory", guest, true},
