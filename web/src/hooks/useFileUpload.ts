@@ -23,7 +23,7 @@ const UPLOAD_FAILED = "Upload failed: ";
 export function useFileUpload(peerId?: string, scope?: string) {
   const [pendingFiles, setPendingFiles] = useState<AgentMessageAttachment[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  // In-flight picker batches per generation.
+  // In-flight upload batches (picker, drop or paste) per generation.
   const [inFlight, setInFlight] = useState<Record<number, number>>({});
   const targetKey = `${scope ?? ""}\u0000${peerId ?? ""}`;
   const [target, setTarget] = useState({ key: targetKey, gen: 0 });

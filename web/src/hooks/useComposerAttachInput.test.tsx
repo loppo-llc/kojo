@@ -135,6 +135,38 @@ describe("useComposerAttachInput", () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
+  it("claims file drops outside the pane so the browser can't open the file", () => {
+    const addFiles = vi.fn();
+    render(
+      <>
+        <aside data-testid="outside" />
+        <Harness addFiles={addFiles} onError={vi.fn()} />
+      </>,
+    );
+    const outside = screen.getByTestId("outside");
+    const dt = fakeDT({ files: [new File(["x"], "a.txt")] });
+    expect(fireEvent.dragOver(outside, { dataTransfer: dt })).toBe(false);
+    expect(dt.dropEffect).toBe("none");
+    expect(fireEvent.drop(outside, { dataTransfer: dt })).toBe(false);
+    expect(addFiles).not.toHaveBeenCalled();
+    // Text drags elsewhere keep the browser default.
+    expect(fireEvent.dragOver(outside, { dataTransfer: fakeDT({ data: { "text/plain": "s" } }) })).toBe(true);
+  });
+
+  it("clears the overlay when the drop lands outside the pane", () => {
+    render(
+      <>
+        <aside data-testid="outside" />
+        <Harness addFiles={vi.fn()} onError={vi.fn()} />
+      </>,
+    );
+    const dt = fakeDT({ files: [new File(["x"], "a.txt")] });
+    fireEvent.dragEnter(screen.getByTestId("zone"), { dataTransfer: dt });
+    expect(screen.getByTestId("active").textContent).toBe("on");
+    fireEvent.drop(screen.getByTestId("outside"), { dataTransfer: dt });
+    expect(screen.getByTestId("active").textContent).toBe("off");
+  });
+
   it("attaches a pasted image and suppresses the default paste", () => {
     const addFiles = vi.fn();
     render(<Harness addFiles={addFiles} onError={vi.fn()} />);

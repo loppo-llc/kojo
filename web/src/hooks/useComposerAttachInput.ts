@@ -119,8 +119,9 @@ export interface ComposerAttachInputOptions {
  *
  * Only drags that carry OS files are intercepted: dragging selected text
  * into the textarea keeps the browser default. While attaching is disabled
- * a file drag is still claimed (dropEffect "none") so a stray drop can't
- * make the browser navigate away to the file.
+ * — and anywhere outside the pane — a file drag is still claimed
+ * (dropEffect "none") so a stray drop can't make the browser navigate away
+ * to the file.
  */
 export function useComposerAttachInput({ addFiles, disabled = false, onError }: ComposerAttachInputOptions) {
   const t = useT();
@@ -134,17 +135,31 @@ export function useComposerAttachInput({ addFiles, disabled = false, onError }: 
     setDragActive(false);
   }, []);
 
-  // A drag cancelled with Escape or released outside the window never sends
-  // dragleave/drop to the zone; clear the overlay from the window instead.
+  // While a chat is open, a file dropped *outside* the pane (sidebar,
+  // header gaps) would make the browser open the file and leave kojo. Claim
+  // such drags at the window with dropEffect "none". The pane's own handlers
+  // run first and call preventDefault, so `defaultPrevented` tells the two
+  // apart. The window-level drop also clears the overlay for drops the pane
+  // didn't see (OS file drags never fire dragend; leaving or Escape over the
+  // pane is covered by dragleave).
   useEffect(() => {
-    if (!dragActive) return;
-    window.addEventListener("dragend", reset);
-    window.addEventListener("drop", reset);
-    return () => {
-      window.removeEventListener("dragend", reset);
-      window.removeEventListener("drop", reset);
+    const onWindowDragOver = (e: DragEvent) => {
+      if (e.defaultPrevented || !dragHasFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
     };
-  }, [dragActive, reset]);
+    const onWindowDrop = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return;
+      if (!e.defaultPrevented) e.preventDefault();
+      reset();
+    };
+    window.addEventListener("dragover", onWindowDragOver);
+    window.addEventListener("drop", onWindowDrop);
+    return () => {
+      window.removeEventListener("dragover", onWindowDragOver);
+      window.removeEventListener("drop", onWindowDrop);
+    };
+  }, [reset]);
 
   const onDragEnter = useCallback((e: React.DragEvent) => {
     if (!dragHasFiles(e.dataTransfer)) return;
