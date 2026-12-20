@@ -139,6 +139,15 @@ describe("AgentSpriteRegen", () => {
     expect(mocks.discardAvatarPreview).toHaveBeenCalledWith("/tmp/kojo-avatar-1/a.png");
   });
 
+  it("cannot adopt a local preview once the agent moved to another peer", async () => {
+    mocks.agentHatchSprite.mockResolvedValue({ avatarPath: "/tmp/kojo-avatar-1/a.png", motif: "鍵", spriteMotif: "a key", spriteDetail: "", applied: false });
+    const { props, rerender } = setup();
+    fireEvent.click(drawButton());
+    const apply = await screen.findByRole("button", { name: /これを採用|Use this/ });
+    rerender(<AgentSpriteRegen {...props} remote />);
+    expect((apply as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("keeps the preview when a redraw fails", async () => {
     mocks.agentHatchSprite
       .mockResolvedValueOnce({ avatarPath: "/tmp/kojo-avatar-1/a.png", motif: "鍵", spriteMotif: "a key", spriteDetail: "", applied: false })

@@ -185,7 +185,7 @@ export function AgentSpriteRegen({
               <div className="text-[12px] text-ink-faint">{t("create.hatchMotif", { motif: preview.motif })}</div>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" onClick={handleApply} disabled={disabled || busy !== ""}>
+              <Button variant="primary" onClick={handleApply} disabled={disabled || remote || busy !== ""}>
                 {busy === "apply" ? t("settings.spriteApplying") : t("settings.spriteApply")}
               </Button>
               <Button onClick={handleDiscard} disabled={busy !== ""}>
