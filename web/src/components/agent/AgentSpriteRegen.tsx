@@ -51,6 +51,10 @@ export function AgentSpriteRegen({
   const [busy, setBusy] = useState<"" | "generate" | "apply">("");
   const previewRef = useRef<string>("");
   const mountedRef = useRef(true);
+  const onBusyChangeRef = useRef(onBusyChange);
+  useEffect(() => {
+    onBusyChangeRef.current = onBusyChange;
+  }, [onBusyChange]);
 
   useEffect(() => {
     previewRef.current = preview?.path ?? "";
@@ -60,6 +64,9 @@ export function AgentSpriteRegen({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      // The parent outlives this keyed child (switching agents): an
+      // in-flight request must not leave its avatar buttons disabled.
+      onBusyChangeRef.current(false);
       if (previewRef.current) {
         void agentApi.discardAvatarPreview(previewRef.current).catch(() => {});
       }
@@ -104,6 +111,9 @@ export function AgentSpriteRegen({
 
   const handleApply = async () => {
     if (!preview) return;
+    // From here the publish request owns the temp file: an unmount must not
+    // race it with a discard (the error path below discards explicitly).
+    previewRef.current = "";
     setBusyState("apply");
     onError("");
     try {
@@ -115,8 +125,10 @@ export function AgentSpriteRegen({
       // path; an earlier failure (busy agent, network) leaves it behind.
       void agentApi.discardAvatarPreview(preview.path).catch(() => {});
     } finally {
-      setPreview(null);
-      setBusyState("");
+      if (mountedRef.current) {
+        setPreview(null);
+        setBusyState("");
+      }
     }
   };
 

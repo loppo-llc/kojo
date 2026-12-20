@@ -145,6 +145,18 @@ describe("AgentSpriteRegen", () => {
     await waitFor(() => expect(mocks.discardAvatarPreview).toHaveBeenCalledWith("/tmp/kojo-avatar-9/a.png"));
   });
 
+  it("does not discard a preview whose publication is in flight, and releases the parent busy flag", async () => {
+    mocks.agentHatchSprite.mockResolvedValue({ avatarPath: "/tmp/kojo-avatar-1/a.png", motif: "鍵", spriteMotif: "a key", spriteDetail: "", applied: false });
+    mocks.uploadGeneratedAvatar.mockReturnValue(new Promise(() => {}));
+    const { props, unmount } = setup();
+    fireEvent.click(drawButton());
+    fireEvent.click(await screen.findByRole("button", { name: /これを採用|Use this/ }));
+    await waitFor(() => expect(mocks.uploadGeneratedAvatar).toHaveBeenCalled());
+    unmount();
+    expect(mocks.discardAvatarPreview).not.toHaveBeenCalled();
+    expect(props.onBusyChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("is disabled for an agent held on another peer", () => {
     setup({ remote: true });
     expect((drawButton() as HTMLButtonElement).disabled).toBe(true);
