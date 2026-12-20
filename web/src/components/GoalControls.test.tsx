@@ -28,7 +28,7 @@ describe("GoalControls", () => {
   vi.mocked(get).mockResolvedValue(null);
   render(<><GoalControls {...props} /><button>elsewhere</button></>);
   openPopover();
-  fireEvent.mouseDown(document.body);
+  fireEvent.pointerDown(document.body);
   expect(screen.queryByRole("dialog")).toBeNull();
   openPopover();
   fireEvent.focusOut(screen.getByRole("dialog"), { relatedTarget: screen.getByRole("switch") });
