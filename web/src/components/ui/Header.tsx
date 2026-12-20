@@ -27,15 +27,18 @@ export function Header() {
 
   useEffect(() => {
     if (!menuOpen) return;
-    const onPointer = (e: MouseEvent) => {
+    // pointerdown (not mousedown): iOS WebKit only synthesizes mouse
+    // events for taps on "clickable" targets, so a tap on plain page
+    // content would not dismiss the menu.
+    const onPointer = (e: PointerEvent) => {
       if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
     };
-    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("pointerdown", onPointer);
     // Land keyboard focus on the first item when the menu opens.
     itemRefs.current[0]?.focus();
-    return () => document.removeEventListener("mousedown", onPointer);
+    return () => document.removeEventListener("pointerdown", onPointer);
   }, [menuOpen]);
 
   const onMenuKeyDown = (e: React.KeyboardEvent) => {
@@ -68,8 +71,16 @@ export function Header() {
             className="relative"
             ref={menuWrapRef}
             onBlur={(e) => {
-              // Close when focus moves outside the menu group (e.g. Tab).
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) setMenuOpen(false);
+              // Close only when focus lands on something *outside* the menu
+              // group. A null relatedTarget must not close it: Safari / iOS
+              // WebKit (every iOS browser) does not focus a link or button
+              // on tap, so tapping a menu item blurs the focused item to
+              // <body> on pointerdown — closing here would unmount the item
+              // before its click fires and the navigation would be lost.
+              // Outside taps are handled by the pointerdown listener and
+              // Tab by onMenuKeyDown.
+              const next = e.relatedTarget as Node | null;
+              if (next && !e.currentTarget.contains(next)) setMenuOpen(false);
             }}
           >
             <button
