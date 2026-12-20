@@ -234,3 +234,22 @@ func TestAllowNonOwner_HatchRoutes(t *testing.T) {
 		}
 	}
 }
+
+// Per-agent sprite regeneration: the Owner's deputy may run it on any agent
+// (itself included); the agent itself, a privileged agent, or a guest may
+// not. Peers pass the broad per-agent proxy prefix here and are refused by
+// the handler (see handleAgentHatchSprite).
+func TestAllowNonOwner_AgentHatchSprite(t *testing.T) {
+	privP := Principal{Role: RolePrivAgent, AgentID: "ag_p"}
+	for _, target := range []string{"ag_x", "ag_other"} {
+		path := "/api/v1/agents/" + target + "/hatch-sprite"
+		if !AllowNonOwner(deputyP, http.MethodPost, path) {
+			t.Errorf("deputy denied %s", path)
+		}
+		for _, p := range []Principal{plainP, privP, {Role: RoleAgent, AgentID: target}, {Role: RoleGuest}} {
+			if AllowNonOwner(p, http.MethodPost, path) {
+				t.Errorf("%+v admitted to %s", p, path)
+			}
+		}
+	}
+}

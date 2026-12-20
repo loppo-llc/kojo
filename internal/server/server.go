@@ -1237,6 +1237,7 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/agents/hatch", s.handleHatch)
 	mux.HandleFunc("POST /api/v1/agents/hatch-preview", s.handleHatchPreview)
 	mux.HandleFunc("POST /api/v1/agents/hatch-sprite", s.handleHatchSprite)
+	mux.HandleFunc("POST /api/v1/agents/{id}/hatch-sprite", s.handleAgentHatchSprite)
 	mux.HandleFunc("GET /api/v1/agents/preview-avatar", s.handlePreviewAvatar)
 	mux.HandleFunc("DELETE /api/v1/agents/preview-avatar", s.handleDiscardPreviewAvatar)
 	mux.HandleFunc("GET /api/v1/agents/{id}/credentials", s.handleListCredentials)

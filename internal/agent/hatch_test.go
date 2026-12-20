@@ -164,3 +164,44 @@ func TestHatchBirthRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestDeriveSpriteMotif_PromptAndParse(t *testing.T) {
+	prev := hatchGenerate
+	var got string
+	hatchGenerate = func(prompt string) (string, error) {
+		got = prompt
+		return "了解です。\n```json\n{\"motif\":\"フォノン\",\"spriteMotif\":\"a phonon in a crystal lattice\",\"spriteDetail\":\"Its body is a glowing distortion in a grid.\"}\n```", nil
+	}
+	t.Cleanup(func() { hatchGenerate = prev })
+
+	m, err := DeriveSpriteMotif("トウモン", "# トウモン\n\n## 存在構造\n\nフォノン", "青く")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Motif != "フォノン" || m.SpriteMotif != "a phonon in a crystal lattice" || m.SpriteDetail == "" {
+		t.Fatalf("motif = %+v", m)
+	}
+	for _, want := range []string{"## 名前\nトウモン", "## 存在構造", "## 追加の要望\n青く", "最優先"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestDeriveSpriteMotif_Errors(t *testing.T) {
+	prev := hatchGenerate
+	hatchGenerate = func(string) (string, error) { return `{"motif":"","spriteMotif":""}`, nil }
+	t.Cleanup(func() { hatchGenerate = prev })
+	if _, err := DeriveSpriteMotif("X", "", ""); err == nil {
+		t.Fatal("empty persona must error")
+	}
+	if _, err := DeriveSpriteMotif("X", "# X", ""); err == nil {
+		t.Fatal("empty generated motif must error")
+	}
+	// Japanese-only motif falls back into spriteMotif.
+	hatchGenerate = func(string) (string, error) { return `{"motif":"鍵"}`, nil }
+	m, err := DeriveSpriteMotif("X", "# X", "")
+	if err != nil || m.SpriteMotif != "鍵" {
+		t.Fatalf("m = %+v err = %v", m, err)
+	}
+}
