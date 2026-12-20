@@ -147,7 +147,8 @@ describe("AgentSpriteRegen", () => {
 
   it("does not discard a preview whose publication is in flight, and releases the parent busy flag", async () => {
     mocks.agentHatchSprite.mockResolvedValue({ avatarPath: "/tmp/kojo-avatar-1/a.png", motif: "鍵", spriteMotif: "a key", spriteDetail: "", applied: false });
-    mocks.uploadGeneratedAvatar.mockReturnValue(new Promise(() => {}));
+    let publish!: (v: unknown) => void;
+    mocks.uploadGeneratedAvatar.mockReturnValue(new Promise((r) => (publish = r)));
     const { props, unmount } = setup();
     fireEvent.click(drawButton());
     fireEvent.click(await screen.findByRole("button", { name: /これを採用|Use this/ }));
@@ -155,6 +156,9 @@ describe("AgentSpriteRegen", () => {
     unmount();
     expect(mocks.discardAvatarPreview).not.toHaveBeenCalled();
     expect(props.onBusyChange).toHaveBeenLastCalledWith(false);
+    publish({ ok: true });
+    await Promise.resolve();
+    expect(props.onApplied).not.toHaveBeenCalled();
   });
 
   it("is disabled for an agent held on another peer", () => {

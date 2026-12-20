@@ -103,7 +103,7 @@ export function AgentSpriteRegen({
       setSpriteDetail(result.spriteDetail || "");
     } catch (err) {
       // A failed (re)generation keeps the previous preview on the server.
-      onError(errMsg(err));
+      if (mountedRef.current) onError(errMsg(err));
     } finally {
       if (mountedRef.current) setBusyState("");
     }
@@ -118,9 +118,10 @@ export function AgentSpriteRegen({
     onError("");
     try {
       await agentApi.uploadGeneratedAvatar(agentId, preview.path);
-      onApplied();
+      // After a switch to another agent the parent shows that agent now.
+      if (mountedRef.current) onApplied();
     } catch (err) {
-      onError(errMsg(err));
+      if (mountedRef.current) onError(errMsg(err));
       // The publish handler removes the temp dir once it has validated the
       // path; an earlier failure (busy agent, network) leaves it behind.
       void agentApi.discardAvatarPreview(preview.path).catch(() => {});
