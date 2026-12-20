@@ -148,6 +148,11 @@ func AllowNonOwner(p Principal, method, path string) bool {
 	if id, sub, ok := SplitAgentIDPath(path); ok && sub == "/model-switch" {
 		return (method == http.MethodGet || method == http.MethodPost) && p.IsAgent() && p.AgentID == id
 	}
+	// Agent-driven thread spawn: likewise the agent itself only, since it
+	// starts a turn in a new conversation on the agent's behalf.
+	if id, sub, ok := SplitAgentIDPath(path); ok && sub == "/thread-spawn" {
+		return method == http.MethodPost && p.IsAgent() && p.AgentID == id
+	}
 
 	// An owner-deputy holds the Owner's authority over the whole API —
 	// itself included — except the grant-management routes, so it can

@@ -43,6 +43,9 @@ const (
 	// extensionEventErrorLimit bounds the text core accepts back in an
 	// acknowledgement's error.
 	extensionEventErrorLimit = 1024
+	// extensionEventResultLimit bounds the JSON result a package may
+	// return with an acknowledgement (thread_spawn).
+	extensionEventResultLimit = 4096
 )
 
 var (
@@ -73,11 +76,22 @@ type extensionChatEvent struct {
 	UserID  string `json:"userId,omitempty"`
 	Command string `json:"command,omitempty"`
 
-	// handoff_activate, handoff_wait_source, handoff_release
+	// handoff_activate, handoff_wait_source, handoff_release; RequestID
+	// and Prompt also thread_spawn
 	RequestID      string `json:"requestId,omitempty"`
 	ReservationID  string `json:"reservationId,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
 	ExpectedHolder string `json:"expectedHolder,omitempty"`
+
+	// thread_spawn: SessionKey is the source conversation; the package
+	// opens a new one titled Title and runs Prompt there.
+	Title string `json:"title,omitempty"`
+}
+
+// extensionEventAck is a package's answer to a request.
+type extensionEventAck struct {
+	err    error
+	result json.RawMessage
 }
 
 type extensionEventKey struct {
@@ -187,7 +201,7 @@ type extensionEventStream struct {
 	closed     bool
 	unregister func()
 	turns      map[string]context.CancelCauseFunc
-	acks       map[string]chan error
+	acks       map[string]chan extensionEventAck
 }
 
 // close ends the stream. Everything waiting on it — a background relay,
@@ -290,11 +304,18 @@ func (st *extensionEventStream) cancelTurn(turnID string, cause error) bool {
 // ext-chat/handoff-ack. It fails as soon as the stream closes, the
 // caller's context ends, or timeout passes.
 func (st *extensionEventStream) request(parent context.Context, evt extensionChatEvent, timeout time.Duration) error {
+	_, err := st.requestResult(parent, evt, timeout)
+	return err
+}
+
+// requestResult is request for an event whose acknowledgement carries a
+// result as well.
+func (st *extensionEventStream) requestResult(parent context.Context, evt extensionChatEvent, timeout time.Duration) (json.RawMessage, error) {
 	requestID := newExtensionEventID()
-	ack := make(chan error, 1)
+	ack := make(chan extensionEventAck, 1)
 	st.mu.Lock()
 	if st.acks == nil {
-		st.acks = map[string]chan error{}
+		st.acks = map[string]chan extensionEventAck{}
 	}
 	st.acks[requestID] = ack
 	st.mu.Unlock()
@@ -302,15 +323,16 @@ func (st *extensionEventStream) request(parent context.Context, evt extensionCha
 	// got in first. acknowledge has then already told the package its
 	// answer counted, so that answer is the result: the two sides must
 	// never disagree on whether a handoff was accepted.
-	abandon := func(err error) error {
+	abandon := func(err error) (json.RawMessage, error) {
 		st.mu.Lock()
 		_, waiting := st.acks[requestID]
 		delete(st.acks, requestID)
 		st.mu.Unlock()
 		if !waiting {
-			return <-ack
+			a := <-ack
+			return a.result, a.err
 		}
-		return err
+		return nil, err
 	}
 
 	// One deadline covers queueing the request and waiting for its
@@ -325,8 +347,8 @@ func (st *extensionEventStream) request(parent context.Context, evt extensionCha
 		return abandon(errExtensionEventStreamClosed)
 	}
 	select {
-	case err := <-ack:
-		return err
+	case a := <-ack:
+		return a.result, a.err
 	case <-ctx.Done():
 		return abandon(extensionRequestContextError(ctx.Err(), parent))
 	case <-st.done:
@@ -349,6 +371,11 @@ func extensionRequestContextError(err error, parent context.Context) error {
 // acknowledge resolves a pending request and reports whether there was
 // one. A second acknowledgement of the same request finds nothing.
 func (st *extensionEventStream) acknowledge(requestID string, err error) bool {
+	return st.acknowledgeResult(requestID, nil, err)
+}
+
+// acknowledgeResult is acknowledge with a result for requestResult.
+func (st *extensionEventStream) acknowledgeResult(requestID string, result json.RawMessage, err error) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	ack, ok := st.acks[requestID]
@@ -356,7 +383,7 @@ func (st *extensionEventStream) acknowledge(requestID string, err error) bool {
 		// Removed and answered under the lock, so the waiter either sees
 		// the entry and gives up or finds the answer already buffered.
 		delete(st.acks, requestID)
-		ack <- err
+		ack <- extensionEventAck{err: err, result: result}
 	}
 	return ok
 }
@@ -670,11 +697,19 @@ func (s *Server) handleExtensionChatBackgroundCancel(w http.ResponseWriter, r *h
 type extensionChatHandoffAckRequest struct {
 	RequestID string `json:"requestId"`
 	Error     string `json:"error,omitempty"`
+	// Result answers a request that returns something (thread_spawn).
+	Result json.RawMessage `json:"result,omitempty"`
 }
 
-// handleExtensionChatHandoffAck resolves a handoff_activate or
-// handoff_wait_source request. A non-empty error is the package's
-// refusal and becomes the error core's caller sees.
+// extensionEventRefusal is a package's explicit "no" to a request, as
+// opposed to core giving up on the answer.
+type extensionEventRefusal struct{ msg string }
+
+func (e *extensionEventRefusal) Error() string { return e.msg }
+
+// handleExtensionChatHandoffAck resolves a handoff_activate,
+// handoff_wait_source or thread_spawn request. A non-empty error is the
+// package's refusal and becomes the error core's caller sees.
 func (s *Server) handleExtensionChatHandoffAck(w http.ResponseWriter, r *http.Request) {
 	p, _, ok := s.extensionChatControl(w, r)
 	if !ok {
@@ -684,16 +719,16 @@ func (s *Server) handleExtensionChatHandoffAck(w http.ResponseWriter, r *http.Re
 	if !decodeExtensionChatBody(w, r, &req, nil) {
 		return
 	}
-	if req.RequestID == "" || len(req.RequestID) > 128 || len(req.Error) > extensionEventErrorLimit {
-		writeError(w, http.StatusBadRequest, "bad_request", "requestId is required and error is bounded")
+	if req.RequestID == "" || len(req.RequestID) > 128 || len(req.Error) > extensionEventErrorLimit || len(req.Result) > extensionEventResultLimit {
+		writeError(w, http.StatusBadRequest, "bad_request", "requestId is required and error and result are bounded")
 		return
 	}
 	var result error
 	if req.Error != "" {
-		result = errors.New(req.Error)
+		result = &extensionEventRefusal{req.Error}
 	}
 	st := s.extensionEvents.get(extensionEventKey{extensionID: p.ExtensionID, agentID: r.PathValue("id")})
-	if st == nil || !st.acknowledge(req.RequestID, result) {
+	if st == nil || !st.acknowledgeResult(req.RequestID, req.Result, result) {
 		// Core stopped waiting (timeout, reconnect) or never asked. The
 		// package must not assume the handoff went through.
 		writeError(w, http.StatusNotFound, "not_found", "no request is waiting for this acknowledgement")

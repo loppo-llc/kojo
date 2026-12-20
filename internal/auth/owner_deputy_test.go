@@ -193,6 +193,27 @@ func TestModelSwitchRoute_SelfOnly(t *testing.T) {
 	}
 }
 
+func TestThreadSpawnRoute_SelfPostOnly(t *testing.T) {
+	const self = "/api/v1/agents/ag_x/thread-spawn"
+	const other = "/api/v1/agents/ag_y/thread-spawn"
+	if !AllowNonOwner(plainP, http.MethodPost, self) {
+		t.Error("agent denied its own thread spawn")
+	}
+	if !AllowNonOwner(deputyP, http.MethodPost, self) {
+		t.Error("deputy denied its own thread spawn")
+	}
+	for _, p := range []Principal{plainP, deputyP} {
+		if AllowNonOwner(p, http.MethodPost, other) {
+			t.Errorf("%+v reached another agent's thread spawn", p)
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodDelete, http.MethodPut} {
+		if AllowNonOwner(plainP, method, self) {
+			t.Errorf("%s allowed", method)
+		}
+	}
+}
+
 // Hatch endpoints create agents (or spend provider quota for one being
 // created): the Owner's deputies reach them, plain / privileged agents and
 // peers do not, and none of the names is mistaken for an agent ID.
