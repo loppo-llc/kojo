@@ -55,6 +55,47 @@ export interface ExternalPushTestResult {
   error?: string;
 }
 
+export type MusePairStage = "contact" | "password" | "otp" | "two_factor" | "done" | "error";
+
+export interface MuseTwoFactorMethod {
+  id: string;
+  type: string;
+}
+
+export interface MusePairIssue {
+  kind: "upstream" | "manual_check" | "invalid_step" | "generic";
+  status?: number;
+  type?: string;
+}
+
+export interface MusePairResponse {
+  pairId?: string;
+  nodeId?: string;
+  stage: MusePairStage;
+  passwordAvailable?: boolean;
+  otpAvailable?: boolean;
+  methods?: MuseTwoFactorMethod[];
+  selectedMethod?: string;
+  expiresAt?: number;
+  issue?: MusePairIssue;
+  agent?: ExternalAgent;
+}
+
+export interface MusePairStartRequest {
+  sdkToken?: string;
+  nodeId?: string;
+  contact: string;
+  region?: string;
+}
+
+export interface MusePairStepRequest {
+  pairId: string;
+  action: "password" | "otp" | "two_factor" | "send_code" | "select_method";
+  value?: string;
+  sessionId?: string;
+  vmId?: string;
+}
+
 /** External AI agent registered by the owner (id "xa_..."). Mirrors the
  * server's externalAgentView. Times are unix millis. */
 export interface ExternalAgent {
@@ -121,6 +162,15 @@ export const externalAgentApi = {
 
   testPush: (id: string) =>
     post<ExternalPushTestResult>(`/api/v1/external-agents/${id}/push/test`),
+
+  startMusePair: (id: string, body: MusePairStartRequest) =>
+    post<MusePairResponse>(`/api/v1/external-agents/${id}/push/muse-pair/start`, body),
+
+  stepMusePair: (id: string, body: MusePairStepRequest) =>
+    post<MusePairResponse>(`/api/v1/external-agents/${id}/push/muse-pair/step`, body),
+
+  cancelMusePair: (id: string, pairId: string) =>
+    del<void>(`/api/v1/external-agents/${id}/push/muse-pair/${encodeURIComponent(pairId)}`),
 
   listNodes: () =>
     get<{ nodes: ExternalNode[] | null }>("/api/v1/external-nodes").then((r) => r.nodes ?? []),

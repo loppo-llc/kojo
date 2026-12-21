@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/loppo-llc/kojo/internal/agent"
+	"golang.org/x/crypto/nacl/box"
 )
 
 type capturedPushReq struct {
@@ -496,5 +499,187 @@ func TestExternalPushMuseLinkConfigValidationAndRotation(t *testing.T) {
 	}
 	if _, ok, _ := srv.getExternalPushSecret(id, externalPushMuseAccessSecret); ok {
 		t.Fatal("access token cache not cleared when refresh token cleared")
+	}
+}
+
+func TestExternalPushMusePairFlowAndURLSession(t *testing.T) {
+	srv, _, _ := newExternalTestServer(t)
+	t.Cleanup(func() { srv.external.pusher.shutdown() })
+
+	created := ownerCall(t, srv.handleCreateExternalAgent, "POST", `{"name":"MetaPair"}`, nil)
+	id := created["id"].(string)
+
+	pub, _, err := box.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	validSDK := "mgst_" + strings.Repeat("c", 42) + "A"
+
+	var wrongPwdOnce atomic.Bool
+	webSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/auth/native/restart":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"csrf_token": "csrf-1",
+				"flow_state": "started",
+				"password_encryption": map[string]any{
+					"key_id":     3,
+					"public_key": hex.EncodeToString(pub[:]),
+				},
+			})
+		case "/api/auth/native/send-otp":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"registration_state": "password_required",
+			})
+		case "/api/auth/native/confirm-password":
+			if !wrongPwdOnce.Swap(true) {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"type":       "invalid_credentials",
+					"csrf_token": "csrf-2",
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"two_factor_required": true,
+				"two_factor_methods": []map[string]any{
+					{"method_id": "m-totp", "method_type": "TOTP"},
+				},
+			})
+		case "/api/auth/native/two-factor":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"auth_meta_session": map[string]any{
+					"frl_access_token": "frl-token-1",
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer webSrv.Close()
+
+	hatchSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/hatch/login":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "hatch-acc-1",
+				"abra_user_id": "user-1",
+			})
+		case "/hatch/device_token/mint":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"payload": map[string]any{
+					"access_token":  "minted-access-1",
+					"refresh_token": "hatch_refresh:minted-refresh-1",
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer hatchSrv.Close()
+
+	srv.external.pusher.museClient.WebBase = webSrv.URL
+	srv.external.pusher.museClient.HatchBase = hatchSrv.URL
+
+	// Missing sdkToken before any token is saved -> 400
+	if rr := extCall(t, srv.handleStartMusePair, "POST", "/x", `{"contact":"u@example.com"}`, map[string]string{"id": id}); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when sdkToken missing, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// Start pairing with SDK token and auto-generated nodeId
+	startBody, _ := json.Marshal(map[string]any{
+		"sdkToken": validSDK,
+		"contact":  "u@example.com",
+		"region":   "JP",
+	})
+	started := ownerCall(t, srv.handleStartMusePair, "POST", string(startBody), map[string]string{"id": id})
+	pairID, _ := started["pairId"].(string)
+	nodeID, _ := started["nodeId"].(string)
+	if pairID == "" || !strings.HasPrefix(nodeID, "kojo-") || started["stage"] != "password" {
+		t.Fatalf("unexpected start response: %+v", started)
+	}
+
+	// Wrong password returns upstream issue without destroying session
+	badStepBody, _ := json.Marshal(map[string]any{
+		"pairId": pairID,
+		"action": "password",
+		"value":  "wrong",
+	})
+	badStep := ownerCall(t, srv.handleStepMusePair, "POST", string(badStepBody), map[string]string{"id": id})
+	issue, _ := badStep["issue"].(map[string]any)
+	if badStep["stage"] != "password" || issue == nil || issue["kind"] != "upstream" || issue["type"] != "invalid_credentials" {
+		t.Fatalf("expected retryable upstream error, got %+v", badStep)
+	}
+
+	// Retry with right password -> transitions to two_factor
+	pwdStepBody, _ := json.Marshal(map[string]any{
+		"pairId": pairID,
+		"action": "password",
+		"value":  "correct",
+	})
+	tfStep := ownerCall(t, srv.handleStepMusePair, "POST", string(pwdStepBody), map[string]string{"id": id})
+	if tfStep["stage"] != "two_factor" || tfStep["selectedMethod"] != "m-totp" {
+		t.Fatalf("expected two_factor stage, got %+v", tfStep)
+	}
+
+	// Complete 2FA without sessionId -> saved disabled, credentials encrypted
+	doneBody, _ := json.Marshal(map[string]any{
+		"pairId": pairID,
+		"action": "two_factor",
+		"value":  "654321",
+	})
+	done := ownerCall(t, srv.handleStepMusePair, "POST", string(doneBody), map[string]string{"id": id})
+	if done["stage"] != "done" || done["nodeId"] != nodeID {
+		t.Fatalf("unexpected done response: %+v", done)
+	}
+	agentView, _ := done["agent"].(map[string]any)
+	pushView, _ := agentView["push"].(map[string]any)
+	if pushView["kind"] != "muse_link" || pushView["enabled"] != false ||
+		pushView["museNodeId"] != nodeID || pushView["hasMuseSdkToken"] != true || pushView["hasMuseRefreshToken"] != true {
+		t.Fatalf("unexpected saved push view: %+v", pushView)
+	}
+
+	// Secrets persisted cleanly
+	gotRefresh, ok, err := srv.getExternalPushSecret(id, externalPushMuseRefreshSecret)
+	if err != nil || !ok || gotRefresh != "hatch_refresh:minted-refresh-1" {
+		t.Fatalf("refresh secret = %q ok=%v err=%v", gotRefresh, ok, err)
+	}
+	gotAccess, ok, err := srv.getExternalPushSecret(id, externalPushMuseAccessSecret)
+	if err != nil || !ok || !strings.Contains(gotAccess, "minted-access-1") {
+		t.Fatalf("access secret = %q ok=%v err=%v", gotAccess, ok, err)
+	}
+
+	// Session is deleted after completion -> 410 Gone
+	if rr := extCall(t, srv.handleStepMusePair, "POST", "/x", string(doneBody), map[string]string{"id": id}); rr.Code != http.StatusGone {
+		t.Fatalf("expected 410 after completion, got %d", rr.Code)
+	}
+
+	// PUT /push accepts a full Muse side chat URL and normalizes it
+	putOut := ownerCall(t, srv.handlePutExternalPush, "PUT", `{
+		"kind": "muse_link",
+		"enabled": true,
+		"museSessionId": "https://muse.ai/chat/side-chat-abc123?tab=1"
+	}`, map[string]string{"id": id})
+	putPush := putOut["push"].(map[string]any)
+	if putPush["museSessionId"] != "side-chat-abc123" || putPush["enabled"] != true {
+		t.Fatalf("URL session normalization failed: %+v", putPush)
+	}
+
+	// Re-pair without passing sdkToken reuses saved SDK token, and cancel removes session
+	reStart := ownerCall(t, srv.handleStartMusePair, "POST", `{"contact":"u@example.com"}`, map[string]string{"id": id})
+	rePairID, _ := reStart["pairId"].(string)
+	if rePairID == "" {
+		t.Fatalf("re-pair failed: %+v", reStart)
+	}
+	if rr := extCall(t, srv.handleCancelMusePair, "DELETE", "/x", "", map[string]string{"id": id, "pairId": rePairID}); rr.Code != http.StatusNoContent {
+		t.Fatalf("cancel returned %d", rr.Code)
+	}
+	cancelCheck, _ := json.Marshal(map[string]any{"pairId": rePairID, "action": "password", "value": "x"})
+	if rr := extCall(t, srv.handleStepMusePair, "POST", "/x", string(cancelCheck), map[string]string{"id": id}); rr.Code != http.StatusGone {
+		t.Fatalf("expected 410 after cancel, got %d", rr.Code)
 	}
 }

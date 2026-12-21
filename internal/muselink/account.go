@@ -17,6 +17,8 @@ import (
 const (
 	DefaultAPIBase    = "https://api.muse.ai"
 	DefaultNoiseHost  = "hatch.metaaivm.com"
+	DefaultWebBase    = "https://muse.ai"
+	DefaultHatchBase  = "https://hatch-api.meta.ai"
 	accessRefreshAge  = 3 * time.Hour
 	accountHTTPMaxErr = 512
 )
@@ -69,6 +71,8 @@ type Client struct {
 	APIBase    string
 	NoiseHost  string
 	NoiseURL   string // optional override for tests (e.g. ws://127.0.0.1:xxxx/v1/noise)
+	WebBase    string // optional override for tests (default https://muse.ai)
+	HatchBase  string // optional override for tests (default https://hatch-api.meta.ai)
 	HTTPClient *http.Client
 	Now        func() time.Time
 }
@@ -77,6 +81,8 @@ func NewClient() *Client {
 	return &Client{
 		APIBase:   DefaultAPIBase,
 		NoiseHost: DefaultNoiseHost,
+		WebBase:   DefaultWebBase,
+		HatchBase: DefaultHatchBase,
 		HTTPClient: &http.Client{
 			Timeout: 15 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -92,6 +98,20 @@ func (c *Client) apiBase() string {
 		return strings.TrimRight(c.APIBase, "/")
 	}
 	return DefaultAPIBase
+}
+
+func (c *Client) webBase() string {
+	if c.WebBase != "" {
+		return strings.TrimRight(c.WebBase, "/")
+	}
+	return DefaultWebBase
+}
+
+func (c *Client) hatchBase() string {
+	if c.HatchBase != "" {
+		return strings.TrimRight(c.HatchBase, "/")
+	}
+	return DefaultHatchBase
 }
 
 func (c *Client) noiseHost() string {

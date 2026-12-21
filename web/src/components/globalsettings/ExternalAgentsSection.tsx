@@ -6,6 +6,10 @@ import {
   type ExternalPushKind,
   type ExternalPushTestResult,
   type ExternalPushUpdate,
+  type MusePairIssue,
+  type MusePairResponse,
+  type MusePairStage,
+  type MuseTwoFactorMethod,
   type PairingCode,
 } from "../../lib/externalAgentApi";
 import { errMsg } from "../../lib/utils";
@@ -35,6 +39,387 @@ function pairCommand(p: PairingCode): string {
 function fmtTime(ms?: number): string {
   if (!ms) return "";
   return new Date(ms).toLocaleString();
+}
+
+interface MusePairingWizardProps {
+  agentId: string;
+  sdkTokenDraft: string;
+  hasSavedSdkToken: boolean;
+  sessionIdDraft: string;
+  vmIdDraft: string;
+  isPaired: boolean;
+  pairedNodeId?: string;
+  disabled: boolean;
+  onPaired: (updated: ExternalAgent, nodeId: string) => void;
+}
+
+function MusePairingWizard({
+  agentId,
+  sdkTokenDraft,
+  hasSavedSdkToken,
+  sessionIdDraft,
+  vmIdDraft,
+  isPaired,
+  pairedNodeId,
+  disabled,
+  onPaired,
+}: MusePairingWizardProps) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [pairId, setPairId] = useState("");
+  const [stage, setStage] = useState<MusePairStage>("contact");
+  const [nodeId, setNodeId] = useState("");
+  const [passwordAvailable, setPasswordAvailable] = useState(false);
+  const [otpAvailable, setOtpAvailable] = useState(false);
+  const [methods, setMethods] = useState<MuseTwoFactorMethod[]>([]);
+  const [selectedMethod, setSelectedMethod] = useState("");
+
+  const [contact, setContact] = useState("");
+  const [region, setRegion] = useState("JP");
+  const [password, setPassword] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [twoFactorCode, setTwoFactorCode] = useState("");
+
+  const [busy, setBusy] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const [doneNotice, setDoneNotice] = useState("");
+
+  const formatIssue = (issue?: MusePairIssue): string => {
+    if (!issue) return "";
+    if (issue.kind === "manual_check") return t("xa.pushMusePairErrManual");
+    if (issue.kind === "invalid_step") return t("xa.pushMusePairErrInvalidStep");
+    if (issue.kind === "upstream") {
+      const detail = issue.type ? `: ${issue.type}` : "";
+      return t("xa.pushMusePairErrUpstream", { status: issue.status ?? 0, detail });
+    }
+    return t("xa.pushMusePairErrGeneric");
+  };
+
+  const resetSession = () => {
+    setPairId("");
+    setStage("contact");
+    setNodeId("");
+    setPasswordAvailable(false);
+    setOtpAvailable(false);
+    setMethods([]);
+    setSelectedMethod("");
+    setPassword("");
+    setOtpCode("");
+    setTwoFactorCode("");
+    setLocalError("");
+  };
+
+  const applyResponse = (res: MusePairResponse) => {
+    if (res.pairId !== undefined) setPairId(res.pairId);
+    if (res.nodeId) setNodeId(res.nodeId);
+    setStage(res.stage);
+    setPasswordAvailable(Boolean(res.passwordAvailable));
+    setOtpAvailable(Boolean(res.otpAvailable));
+    setMethods(res.methods ?? []);
+    setSelectedMethod(res.selectedMethod ?? res.methods?.[0]?.id ?? "");
+    setLocalError(formatIssue(res.issue));
+    if (res.stage === "done" && res.agent) {
+      const nid = res.nodeId ?? res.agent.push?.museNodeId ?? "";
+      setPassword("");
+      setOtpCode("");
+      setTwoFactorCode("");
+      setPairId("");
+      setOpen(false);
+      setDoneNotice(
+        res.agent.push?.museSessionId
+          ? t("xa.pushMusePairDoneReady", { nodeId: nid })
+          : t("xa.pushMusePairDone", { nodeId: nid }),
+      );
+      onPaired(res.agent, nid);
+    }
+  };
+
+  const handleOpen = () => {
+    setDoneNotice("");
+    resetSession();
+    setOpen(true);
+  };
+
+  const handleCancel = () => {
+    if (pairId) {
+      void externalAgentApi.cancelMusePair(agentId, pairId).catch(() => {});
+    }
+    resetSession();
+    setOpen(false);
+  };
+
+  const handleStart = async () => {
+    const trimmedSdk = sdkTokenDraft.trim();
+    if (!trimmedSdk && !hasSavedSdkToken) {
+      setLocalError(t("xa.pushMusePairNeedSdk"));
+      return;
+    }
+    const trimmedContact = contact.trim();
+    if (!trimmedContact) return;
+    setBusy(true);
+    setLocalError("");
+    setDoneNotice("");
+    try {
+      const res = await externalAgentApi.startMusePair(agentId, {
+        sdkToken: trimmedSdk || undefined,
+        contact: trimmedContact,
+        region: region.trim() || undefined,
+      });
+      applyResponse(res);
+    } catch (err) {
+      setLocalError(errMsg(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStep = async (
+    action: "password" | "otp" | "two_factor" | "send_code" | "select_method",
+    value = "",
+  ) => {
+    if (!pairId) return;
+    setBusy(true);
+    setLocalError("");
+    try {
+      const res = await externalAgentApi.stepMusePair(agentId, {
+        pairId,
+        action,
+        value,
+        sessionId: sessionIdDraft.trim() || undefined,
+        vmId: vmIdDraft.trim() || undefined,
+      });
+      if (action === "password") setPassword("");
+      if (action === "otp") setOtpCode("");
+      if (action === "two_factor") setTwoFactorCode("");
+      applyResponse(res);
+    } catch (err) {
+      setLocalError(errMsg(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onEnter = (fn: () => void) => (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      fn();
+    }
+  };
+
+  const currentMethod = methods.find((m) => m.id === selectedMethod) ?? methods[0];
+  const isSms = currentMethod?.type.toUpperCase() === "SMS";
+
+  return (
+    <div className="space-y-2 rounded-lg border border-hairline bg-raised p-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-[11px]">
+          <Lamp state={isPaired ? "run" : "off"} />
+          <span className={isPaired ? "font-medium text-ink" : "text-ink-dim"}>
+            {isPaired
+              ? t("xa.pushMusePairedStatus", { nodeId: pairedNodeId ?? "" })
+              : t("xa.pushMuseUnpairedStatus")}
+          </span>
+        </div>
+        {!open ? (
+          <Button
+            type="button"
+            variant={isPaired ? "secondary" : "primary"}
+            disabled={disabled}
+            onClick={handleOpen}
+          >
+            {isPaired ? t("xa.pushMuseRePairBtn") : t("xa.pushMusePairStartBtn")}
+          </Button>
+        ) : (
+          <Button type="button" disabled={busy} onClick={handleCancel}>
+            {t("xa.pushMusePairCancel")}
+          </Button>
+        )}
+      </div>
+
+      {doneNotice && !open && (
+        <div className="rounded-md border border-lamp-ok/40 bg-lamp-ok/5 px-2.5 py-1.5 text-[11px] text-ink">
+          {doneNotice}
+        </div>
+      )}
+
+      {open && (
+        <div className="space-y-2.5 border-t border-hairline pt-2.5">
+          <p className="text-[11px] leading-relaxed text-ink-faint">{t("xa.pushMusePairNotice")}</p>
+
+          {localError && (
+            <div className="rounded-md border border-lamp-err/40 bg-lamp-err/5 px-2.5 py-1.5 text-[11px] text-lamp-err">
+              {localError}
+            </div>
+          )}
+
+          {stage === "contact" && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_92px]">
+                <Field label={t("xa.pushMusePairContact")}>
+                  <Input
+                    value={contact}
+                    disabled={busy}
+                    autoComplete="username"
+                    onChange={(e) => setContact(e.target.value)}
+                    onKeyDown={onEnter(handleStart)}
+                    placeholder="name@example.com"
+                  />
+                </Field>
+                <Field label={t("xa.pushMusePairRegion")}>
+                  <Input
+                    mono
+                    maxLength={2}
+                    value={region}
+                    disabled={busy}
+                    onChange={(e) => setRegion(e.target.value.toUpperCase())}
+                    onKeyDown={onEnter(handleStart)}
+                    placeholder="JP"
+                  />
+                </Field>
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={busy || !contact.trim()}
+                  onClick={handleStart}
+                >
+                  {busy ? "..." : t("xa.pushMusePairNext")}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {(stage === "password" || stage === "otp") && (
+            <div className="space-y-2.5">
+              {passwordAvailable && (
+                <div className="space-y-2">
+                  <Field label={t("xa.pushMusePairPassword")}>
+                    <Input
+                      type="password"
+                      autoComplete="current-password"
+                      value={password}
+                      disabled={busy}
+                      onChange={(e) => setPassword(e.target.value)}
+                      onKeyDown={onEnter(() => {
+                        if (password) void handleStep("password", password);
+                      })}
+                    />
+                  </Field>
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      disabled={busy || !password}
+                      onClick={() => void handleStep("password", password)}
+                    >
+                      {busy ? "..." : t("xa.pushMusePairPasswordBtn")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {(stage === "otp" || otpAvailable) && (
+                <div className={`space-y-2 ${passwordAvailable ? "border-t border-hairline pt-2" : ""}`}>
+                  <Field label={t("xa.pushMusePairOtp")}>
+                    <Input
+                      mono
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      value={otpCode}
+                      disabled={busy}
+                      onChange={(e) => setOtpCode(e.target.value)}
+                      onKeyDown={onEnter(() => {
+                        if (otpCode.trim()) void handleStep("otp", otpCode.trim());
+                      })}
+                    />
+                  </Field>
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      variant={passwordAvailable ? "secondary" : "primary"}
+                      disabled={busy || !otpCode.trim()}
+                      onClick={() => void handleStep("otp", otpCode.trim())}
+                    >
+                      {busy ? "..." : t("xa.pushMusePairOtpBtn")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {stage === "two_factor" && (
+            <div className="space-y-2">
+              <p className="text-[11px] text-ink-dim">
+                {isSms ? t("xa.pushMusePairSmsHint") : t("xa.pushMusePairTwoFactorHint")}
+              </p>
+              {methods.length > 1 && (
+                <Field label={t("xa.pushMusePairTwoFactorMethod")}>
+                  <Select
+                    value={selectedMethod}
+                    disabled={busy}
+                    onChange={(e) => void handleStep("select_method", e.target.value)}
+                  >
+                    {methods.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.type}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              <Field label={t("xa.pushMusePairOtp")}>
+                <Input
+                  mono
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={twoFactorCode}
+                  disabled={busy}
+                  onChange={(e) => setTwoFactorCode(e.target.value)}
+                  onKeyDown={onEnter(() => {
+                    if (twoFactorCode.trim()) void handleStep("two_factor", twoFactorCode.trim());
+                  })}
+                />
+              </Field>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {isSms && (
+                  <Button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleStep("send_code")}
+                  >
+                    {t("xa.pushMusePairResendSms")}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={busy || !twoFactorCode.trim()}
+                  onClick={() => void handleStep("two_factor", twoFactorCode.trim())}
+                >
+                  {busy ? "..." : t("xa.pushMusePairTwoFactorBtn")}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {stage === "error" && (
+            <div className="flex justify-end">
+              <Button type="button" onClick={resetSession}>
+                {t("xa.pushMuseRePairBtn")}
+              </Button>
+            </div>
+          )}
+
+          {nodeId && (
+            <div className="text-[10.5px] font-mono text-ink-faint">Node ID: {nodeId}</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface PushEditorProps {
@@ -110,6 +495,12 @@ function ExternalPushEditor({ agent, onUpdated, onRemoved, setError, flashSucces
       }
       const updated = await externalAgentApi.updatePush(agent.id, body);
       onUpdated(updated);
+      if (updated.push?.museSessionId) {
+        setMuseSessionId(updated.push.museSessionId);
+      }
+      if (updated.push?.museNodeId) {
+        setMuseNodeId(updated.push.museNodeId);
+      }
       setBearerToken("");
       setClearBearer(false);
       setMuseSdkToken("");
@@ -227,19 +618,94 @@ function ExternalPushEditor({ agent, onUpdated, onRemoved, setError, flashSucces
           </Field>
         </>
       ) : (
-        <>
+        <div className="space-y-3">
           <p className="text-[11px] text-ink-faint">{t("xa.pushMuseHelp")}</p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <Field label={t("xa.pushMuseNodeId")}>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-medium text-ink">{t("xa.pushMuseStep1")}</span>
+              <a
+                href="https://gadgets.muse.ai/settings/sdk-tokens"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] text-ink-dim underline hover:text-ink"
+              >
+                {t("xa.pushMuseSdkLink")} ↗
+              </a>
+            </div>
+            <Field
+              label={t("xa.pushMuseSdkToken")}
+              action={
+                initial?.hasMuseSdkToken && !clearMuseSdk ? (
+                  <button
+                    type="button"
+                    className="text-[11px] text-ink-faint underline hover:text-ink"
+                    onClick={() => {
+                      setClearMuseSdk(true);
+                      setMuseSdkToken("");
+                    }}
+                  >
+                    {t("xa.pushClearSecret")}
+                  </button>
+                ) : undefined
+              }
+            >
               <Input
                 mono
-                value={museNodeId}
+                type="password"
+                autoComplete="off"
+                value={museSdkToken}
                 disabled={saving}
-                onChange={(e) => setMuseNodeId(e.target.value)}
-                placeholder={t("xa.pushMuseNodeIdPlaceholder")}
+                onChange={(e) => {
+                  setMuseSdkToken(e.target.value);
+                  if (clearMuseSdk) setClearMuseSdk(false);
+                }}
+                placeholder={
+                  initial?.hasMuseSdkToken && !clearMuseSdk
+                    ? t("xa.pushSecretSaved")
+                    : "mgst_..."
+                }
               />
             </Field>
-            <Field label={t("xa.pushMuseSessionId")}>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-[11.5px] font-medium text-ink">{t("xa.pushMuseStep2")}</span>
+            <MusePairingWizard
+              agentId={agent.id}
+              sdkTokenDraft={museSdkToken}
+              hasSavedSdkToken={Boolean(initial?.hasMuseSdkToken && !clearMuseSdk)}
+              sessionIdDraft={museSessionId}
+              vmIdDraft={museVmId}
+              isPaired={Boolean(
+                (initial?.museNodeId || museNodeId) &&
+                  initial?.hasMuseRefreshToken &&
+                  !clearMuseRefresh,
+              )}
+              pairedNodeId={initial?.museNodeId || museNodeId}
+              disabled={saving || testing}
+              onPaired={(updated, nid) => {
+                onUpdated(updated);
+                setMuseNodeId(nid);
+                if (updated.push?.museSessionId) {
+                  setMuseSessionId(updated.push.museSessionId);
+                  setEnabled(updated.push.enabled);
+                } else {
+                  // Keep toggle ready-to-enable once the user enters the side chat ID and saves.
+                  setEnabled(true);
+                }
+                setMuseSdkToken("");
+                setClearMuseSdk(false);
+                setMuseRefreshToken("");
+                setClearMuseRefresh(false);
+                flashSuccess();
+              }}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-[11.5px] font-medium text-ink">{t("xa.pushMuseStep3")}</span>
+            <Field label={t("xa.pushMuseSessionId")} help={t("xa.pushMuseSessionIdHelp")}>
               <Input
                 mono
                 value={museSessionId}
@@ -249,84 +715,69 @@ function ExternalPushEditor({ agent, onUpdated, onRemoved, setError, flashSucces
               />
             </Field>
           </div>
-          <Field label={t("xa.pushMuseVmId")}>
-            <Input
-              mono
-              value={museVmId}
-              disabled={saving}
-              onChange={(e) => setMuseVmId(e.target.value)}
-              placeholder={t("xa.pushMuseVmIdPlaceholder")}
-            />
-          </Field>
-          <Field
-            label={t("xa.pushMuseSdkToken")}
-            action={
-              initial?.hasMuseSdkToken && !clearMuseSdk ? (
-                <button
-                  type="button"
-                  className="text-[11px] text-ink-faint underline hover:text-ink"
-                  onClick={() => {
-                    setClearMuseSdk(true);
-                    setMuseSdkToken("");
+
+          <details className="rounded-lg border border-hairline bg-raised/50 px-2.5 py-2">
+            <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-dim hover:text-ink">
+              {t("xa.pushMuseAdvanced")}
+            </summary>
+            <div className="mt-2.5 space-y-2.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Field label={t("xa.pushMuseNodeId")}>
+                  <Input
+                    mono
+                    value={museNodeId}
+                    disabled={saving}
+                    onChange={(e) => setMuseNodeId(e.target.value)}
+                    placeholder={t("xa.pushMuseNodeIdPlaceholder")}
+                  />
+                </Field>
+                <Field label={t("xa.pushMuseVmId")}>
+                  <Input
+                    mono
+                    value={museVmId}
+                    disabled={saving}
+                    onChange={(e) => setMuseVmId(e.target.value)}
+                    placeholder={t("xa.pushMuseVmIdPlaceholder")}
+                  />
+                </Field>
+              </div>
+              <Field
+                label={t("xa.pushMuseRefreshToken")}
+                action={
+                  initial?.hasMuseRefreshToken && !clearMuseRefresh ? (
+                    <button
+                      type="button"
+                      className="text-[11px] text-ink-faint underline hover:text-ink"
+                      onClick={() => {
+                        setClearMuseRefresh(true);
+                        setMuseRefreshToken("");
+                      }}
+                    >
+                      {t("xa.pushClearSecret")}
+                    </button>
+                  ) : undefined
+                }
+              >
+                <Input
+                  mono
+                  type="password"
+                  autoComplete="off"
+                  value={museRefreshToken}
+                  disabled={saving}
+                  onChange={(e) => {
+                    setMuseRefreshToken(e.target.value);
+                    if (clearMuseRefresh) setClearMuseRefresh(false);
                   }}
-                >
-                  {t("xa.pushClearSecret")}
-                </button>
-              ) : undefined
-            }
-          >
-            <Input
-              mono
-              type="password"
-              autoComplete="off"
-              value={museSdkToken}
-              disabled={saving}
-              onChange={(e) => {
-                setMuseSdkToken(e.target.value);
-                if (clearMuseSdk) setClearMuseSdk(false);
-              }}
-              placeholder={
-                initial?.hasMuseSdkToken && !clearMuseSdk
-                  ? t("xa.pushSecretSaved")
-                  : "mgst_..."
-              }
-            />
-          </Field>
-          <Field
-            label={t("xa.pushMuseRefreshToken")}
-            action={
-              initial?.hasMuseRefreshToken && !clearMuseRefresh ? (
-                <button
-                  type="button"
-                  className="text-[11px] text-ink-faint underline hover:text-ink"
-                  onClick={() => {
-                    setClearMuseRefresh(true);
-                    setMuseRefreshToken("");
-                  }}
-                >
-                  {t("xa.pushClearSecret")}
-                </button>
-              ) : undefined
-            }
-          >
-            <Input
-              mono
-              type="password"
-              autoComplete="off"
-              value={museRefreshToken}
-              disabled={saving}
-              onChange={(e) => {
-                setMuseRefreshToken(e.target.value);
-                if (clearMuseRefresh) setClearMuseRefresh(false);
-              }}
-              placeholder={
-                initial?.hasMuseRefreshToken && !clearMuseRefresh
-                  ? t("xa.pushSecretSaved")
-                  : "hatch_refresh:..."
-              }
-            />
-          </Field>
-        </>
+                  placeholder={
+                    initial?.hasMuseRefreshToken && !clearMuseRefresh
+                      ? t("xa.pushSecretSaved")
+                      : "hatch_refresh:..."
+                  }
+                />
+              </Field>
+            </div>
+          </details>
+        </div>
       )}
 
       <div className="grid grid-cols-1 gap-2 border-t border-hairline pt-2 sm:grid-cols-2">

@@ -143,26 +143,28 @@ type externalPushQueue struct {
 // externalPusher batches, rate-limits, and delivers outbound push
 // notifications for external agents without ever blocking PublishExternal.
 type externalPusher struct {
-	mu         sync.Mutex
-	queues     map[string]*externalPushQueue
-	museLocks  map[string]*sync.Mutex
-	closed     bool
-	ctx        context.Context
-	cancelCtx  context.CancelFunc
-	wg         sync.WaitGroup
-	httpClient *http.Client
-	museClient *muselink.Client
-	retryDelay time.Duration
-	nowFn      func() time.Time
+	mu               sync.Mutex
+	queues           map[string]*externalPushQueue
+	museLocks        map[string]*sync.Mutex
+	musePairSessions map[string]*musePairEntry
+	closed           bool
+	ctx              context.Context
+	cancelCtx        context.CancelFunc
+	wg               sync.WaitGroup
+	httpClient       *http.Client
+	museClient       *muselink.Client
+	retryDelay       time.Duration
+	nowFn            func() time.Time
 }
 
 func newExternalPusher() *externalPusher {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &externalPusher{
-		queues:    map[string]*externalPushQueue{},
-		museLocks: map[string]*sync.Mutex{},
-		ctx:       ctx,
-		cancelCtx: cancel,
+		queues:           map[string]*externalPushQueue{},
+		museLocks:        map[string]*sync.Mutex{},
+		musePairSessions: map[string]*musePairEntry{},
+		ctx:              ctx,
+		cancelCtx:        cancel,
 		httpClient: &http.Client{
 			Timeout: externalPushHTTPTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -251,6 +253,11 @@ func (p *externalPusher) forget(id string) {
 		delete(p.queues, id)
 	}
 	delete(p.museLocks, id)
+	for pairID, entry := range p.musePairSessions {
+		if entry.externalID == id {
+			delete(p.musePairSessions, pairID)
+		}
+	}
 }
 
 func (p *externalPusher) shutdown() {
@@ -264,6 +271,7 @@ func (p *externalPusher) shutdown() {
 		q.events = nil
 		q.dropped = 0
 	}
+	clear(p.musePairSessions)
 	p.mu.Unlock()
 	p.cancelCtx()
 
@@ -667,6 +675,9 @@ func (s *Server) deliverExternalMuseLink(ctx context.Context, externalID string,
 	if !hasSDK || !hasRefresh {
 		return 0, errors.New("muse link credentials are incomplete (sdkToken and refreshToken required)")
 	}
+	if !muselink.ValidateSessionID(cfg.MuseSessionID) {
+		return 0, errors.New("muse side chat session ID is not configured")
+	}
 
 	dev := muselink.Device{
 		NodeID:       cfg.MuseNodeID,
@@ -935,10 +946,10 @@ func (s *Server) handlePutExternalPush(w http.ResponseWriter, r *http.Request) {
 		}
 		sessionID := cfg.MuseSessionID
 		if req.MuseSessionID != nil {
-			sessionID = strings.TrimSpace(*req.MuseSessionID)
+			sessionID = muselink.NormalizeSessionID(*req.MuseSessionID)
 		}
 		if !muselink.ValidateSessionID(sessionID) {
-			writeError(w, http.StatusBadRequest, "invalid_request", "museSessionId must be 1-64 alphanumeric or '-' characters")
+			writeError(w, http.StatusBadRequest, "invalid_request", "museSessionId must be 1-64 alphanumeric or '-' characters (or a Muse side chat URL)")
 			return
 		}
 		vmID := cfg.MuseVMID
