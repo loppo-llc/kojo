@@ -61,7 +61,7 @@ export interface AgentHatchSpriteResult {
   applied: boolean;
 }
 
-// HatchIdentity is the generated Digimon-style identity from
+// HatchIdentity is the generated monster-style identity from
 // /api/v1/agents/hatch-preview. spriteMotif / spriteDetail are English and
 // only feed the sprite prompt; nothing here is persisted except via persona.
 export interface HatchIdentity {
