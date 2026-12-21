@@ -92,7 +92,7 @@ export function AvatarGenerateButton({ onGenerate, onSprite, generating, generat
           role="menu"
           aria-label={t("settings.generateMore")}
           onKeyDown={onMenuKeyDown}
-          className="absolute left-0 top-full z-50 mt-1 w-56 overflow-hidden rounded-[10px] border border-hairline bg-raised py-1 shadow-xl shadow-black/40"
+          className="absolute right-0 top-full z-50 mt-1 w-max max-w-[calc(100vw-2rem)] overflow-hidden rounded-[10px] border border-hairline bg-raised py-1 shadow-xl shadow-black/40"
         >
           <button
             ref={itemRef}
