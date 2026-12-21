@@ -611,7 +611,9 @@ const messages = {
     ja: "AI画像生成に失敗したため現在のアバターを維持: {error}",
     en: "The current avatar was kept because AI image generation failed: {error}",
   },
-  "settings.spriteTitle": { ja: "ドット絵で生成 (デジモン風)", en: "Pixel-art sprite (monster style)" },
+  "settings.generateMore": { ja: "その他の生成方法", en: "More generation options" },
+  "settings.spriteTitle": { ja: "ドット絵で生成 (モンスター風)", en: "Pixel-art sprite (monster style)" },
+  "settings.spriteClose": { ja: "閉じる (未採用のプレビューは破棄)", en: "Close (discards an unadopted preview)" },
   "settings.spriteMotifLabel": { ja: "モチーフ (任意)", en: "Motif (optional)" },
   "settings.spriteMotifPlaceholder": {
     ja: "空ならペルソナから決める (例: 結晶格子の中のフォノン)",
@@ -1517,7 +1519,7 @@ const messages = {
   "create.createAgent": { ja: "エージェントを作成", en: "Create agent" },
   "create.tabTask": { ja: "タスクから作る", en: "From a task" },
   "create.tabPersona": { ja: "人格から作る", en: "From a persona" },
-  "create.tabHatch": { ja: "デジモンとして孵化", en: "Hatch a monster" },
+  "create.tabHatch": { ja: "モンスターとして孵化", en: "Hatch a monster" },
   "create.hatchRoleLabel": { ja: "役割", en: "Role" },
   "create.hatchRolePlaceholder": {
     ja: "このエージェントの役割。例: kojo の PR を見張って、レビューの抜けや CI の失敗を拾う",

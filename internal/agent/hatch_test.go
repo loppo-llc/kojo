@@ -205,3 +205,20 @@ func TestDeriveSpriteMotif_Errors(t *testing.T) {
 		t.Fatalf("m = %+v err = %v", m, err)
 	}
 }
+
+// The LLM prompts describe the style without naming a franchise: the
+// generated persona should not borrow a trademarked brand either.
+func TestHatchTextPromptsAvoidFranchiseNames(t *testing.T) {
+	prompts := map[string]string{
+		"hatch":  buildHatchPrompt(HatchRequest{Role: "PRを見張る"}),
+		"motif":  buildSpriteMotifPrompt("ミハリモン", "# ミハリモン\n\n## 本質\n\n見張る。", ""),
+		"sprite": BuildHatchSpritePrompt("an old brass key", "Its head is a key bow."),
+	}
+	for name, p := range prompts {
+		for _, banned := range []string{"デジモン", "Digimon", "digimon", "Super Famicom", "スーパーファミコン", "Nintendo"} {
+			if strings.Contains(p, banned) {
+				t.Errorf("%s prompt contains %q", name, banned)
+			}
+		}
+	}
+}

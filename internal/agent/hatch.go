@@ -20,7 +20,7 @@ import (
 	_ "golang.org/x/image/webp" // decode provider WebP output
 )
 
-// Hatch ("孵化") generates a Digimon-style identity for a new agent from a
+// Hatch ("孵化") generates a monster-style identity for a new agent from a
 // role description: a monster name ending in "モン", a persona written in
 // the same section layout the long-lived kojo agents use (名前の由来 /
 // 本質 / 在り方 / 気質 / 口調 / 役割), and a coarse pixel-art sprite avatar
@@ -121,12 +121,12 @@ func GenerateHatch(req HatchRequest) (*HatchIdentity, error) {
 
 func buildHatchPrompt(req HatchRequest) string {
 	var b strings.Builder
-	b.WriteString(`あなたはデジタルモンスター（デジモン）の設定作家です。AIエージェントシステムに新しく生まれる一体のモンスターの「アイデンティティ」を創作してください。
+	b.WriteString(`あなたは、電脳世界に生まれる小さなモンスターたちの設定作家です。AIエージェントシステムに新しく生まれる一体のモンスターの「アイデンティティ」を創作してください。
 
 ## 手順
 1. 与えられた役割の本質を一言で捉える（その役割が世界に対して何をする存在なのか）
 2. その本質を体現する生物・物体・現象をモチーフとして一つ選ぶ（役割名をそのまま擬人化するのではなく、本質からの連想で選ぶ）
-3. モチーフと本質から名前を決める（カタカナで「〇〇モン」、全体で4〜7文字程度。既存のデジモン名は避ける）
+3. モチーフと本質から名前を決める（カタカナで「〇〇モン」、全体で4〜7文字程度。既存の作品・商品のキャラクター名は避ける）
 4. 名前の由来・本質・在り方・気質・口調・役割を書く
 
 ## 書くもの / 書かないもの

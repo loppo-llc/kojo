@@ -50,7 +50,7 @@ func DeriveSpriteMotif(name, persona, hint string) (*SpriteMotif, error) {
 
 func buildSpriteMotifPrompt(name, persona, hint string) string {
 	var b strings.Builder
-	b.WriteString(`あなたはデジタルモンスター（デジモン）のデザイナーです。AIエージェントシステムで既に活動している一体のモンスターについて、ドット絵スプライトを描くための「モチーフ」を決めてください。
+	b.WriteString(`あなたは、電脳世界に生まれる小さなモンスターたちのデザイナーです。AIエージェントシステムで既に活動している一体のモンスターについて、ドット絵スプライトを描くための「モチーフ」を決めてください。
 
 ## 手順
 1. 下のペルソナから、この存在の本質（世界に対して何をする存在なのか）を読み取る

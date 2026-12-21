@@ -16,7 +16,7 @@ import (
 
 // --- Hatch Handlers ---
 //
-// "Hatch" creates a Digimon-style agent from a role: the server derives a
+// "Hatch" creates a monster-style agent from a role: the server derives a
 // creature/object motif, a "〇〇モン" name (unless one is given), a persona
 // in the long-lived agents' section layout, and a coarse pixel-art sprite.
 // The new agent is told how it was born via a seeded MEMORY.md section.
