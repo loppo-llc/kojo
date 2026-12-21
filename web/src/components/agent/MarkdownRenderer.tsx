@@ -3,7 +3,7 @@ import ReactMarkdown, { type Options as ReactMarkdownOptions } from "react-markd
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import remarkMath from "remark-math";
-import { remarkStrictInlineMath } from "./mathDelimiters";
+import { normalizeDisplayBracketMath, remarkStrictInlineMath } from "./mathDelimiters";
 
 type PluginList = NonNullable<ReactMarkdownOptions["rehypePlugins"]>;
 
@@ -214,6 +214,7 @@ export function MarkdownRenderer({ content, processText, blockRemoteImages }: Ma
     [processText, blockRemoteImages],
   );
 
+  const source = useMemo(() => normalizeDisplayBracketMath(content), [content]);
   const [katex, setKatex] = useState<PluginList | null>(katexPlugins);
   const [needsKatex, setNeedsKatex] = useState(false);
   useEffect(() => {
@@ -240,7 +241,7 @@ export function MarkdownRenderer({ content, processText, blockRemoteImages }: Ma
   return (
     <div className="md-content">
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={components}>
-        {content}
+        {source}
       </ReactMarkdown>
     </div>
   );

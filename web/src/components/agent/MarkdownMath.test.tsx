@@ -29,4 +29,17 @@ describe("MarkdownRenderer math", () => {
     expect(container.textContent).toContain("$a$");
     expect(container.textContent).toContain("echo $b$");
   });
+
+  it("renders LaTeX \\( \\) and \\[ \\] delimiters", async () => {
+    const { container } = render(
+      <MarkdownRenderer
+        content={"対象は \\(Q(s,a)\\) と \\(s_t\\)。\n\\[\nJ=\\sum_{t=0}^{T-1}\\gamma^t r_{t+1} \\\\\na^*=b\n\\]\n`\\(x\\)` see \\[1\\]"}
+      />,
+    );
+    await waitFor(() => expect(container.querySelector(".katex")).not.toBeNull());
+    expect(container.querySelectorAll(".katex-display")).toHaveLength(1);
+    expect(container.querySelectorAll(".katex")).toHaveLength(3);
+    expect(container.querySelector("code:not(.language-math)")?.textContent).toBe("\\(x\\)");
+    expect(container.textContent).toContain("see [1]");
+  });
 });

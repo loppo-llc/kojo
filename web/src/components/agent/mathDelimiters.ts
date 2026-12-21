@@ -12,6 +12,12 @@
  * so prose such as "$5 and $10" stays plain text. Because it works on text
  * nodes, code (fenced, indented, inline) and link destinations are never
  * touched.
+ *
+ * LaTeX-style `\(...\)` is accepted as inline math through the same path.
+ * Display `\[...\]` cannot be handled on text nodes (CommonMark eats the
+ * escapes and splits the body on `_`, `*`, `\\` ...), so
+ * normalizeDisplayBracketMath rewrites line-level `\[ ... \]` blocks into
+ * `$$` math flow before parsing.
  */
 
 interface Node {
@@ -33,6 +39,16 @@ export function splitStrictInlineMath(raw: string): { math: boolean; value: stri
   while (i < raw.length) {
     const c = raw[i];
     if (c === "\\") {
+      if (raw[i + 1] === "(") {
+        const close = findParenClose(raw, i + 2);
+        if (close !== -1) {
+          if (buf) out.push({ math: false, value: buf });
+          out.push({ math: true, value: raw.slice(i + 2, close).trim() });
+          buf = "";
+          i = close + 2;
+          continue;
+        }
+      }
       buf += raw.slice(i, i + 2);
       i += 2;
       continue;
@@ -71,6 +87,101 @@ function findClose(s: string, open: number): number {
   return -1;
 }
 
+/** Index of the `\` of the `\)` closing a `\(` whose body starts at `from`. */
+function findParenClose(s: string, from: number): number {
+  for (let j = from; j < s.length; j++) {
+    if (s[j] !== "\\") continue;
+    if (s[j + 1] === ")") return s.slice(from, j).trim() ? j : -1;
+    j++; // skip the escaped character (`\\`, `\{`, ...)
+  }
+  return -1;
+}
+
+// `\[` opening a display block: optional blockquote markers / indentation and
+// an optional list marker, then `\[` as the first thing on the line.
+const DISPLAY_OPEN_RE = /^((?:[ \t]*>)*[ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+)?\\\[(.*)$/;
+const FENCE_RE = /^(?:(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$/;
+const isBlankLine = (l: string) => /^[ \t>]*$/.test(l);
+
+/** Index of the `\` of a `\]` that ends `line` (trailing blanks allowed), else -1. */
+function displayCloseAt(line: string): number {
+  const t = line.trimEnd();
+  if (!t.endsWith("]")) return -1;
+  let k = t.length - 2;
+  while (k >= 0 && t[k] === "\\") k--;
+  // An odd backslash run means the last one escapes `]`: `\]`, `\\\]`.
+  return (t.length - 2 - k) % 2 === 1 ? t.length - 2 : -1;
+}
+
+/**
+ * Rewrites LaTeX display math written as `\[ ... \]` into `$$` math flow.
+ * Only line-level blocks are converted: `\[` must start its line (after
+ * blockquote / list markers) and `\]` must end one, with no blank line in
+ * between, so an escaped bracket in prose ("see \[1\] below") is left alone.
+ * Fenced code blocks are skipped; an unterminated `\[` (e.g. mid-stream) is
+ * left as-is.
+ */
+export function normalizeDisplayBracketMath(src: string): string {
+  if (!src.includes("\\[")) return src;
+  const lines = src.split("\n");
+  const out: string[] = [];
+  let fence: { ch: string; len: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const f = FENCE_RE.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence.ch && f[1].length >= fence.len && !f[2].trim()) fence = null;
+      out.push(line);
+      continue;
+    }
+    if (f && !(f[1][0] === "`" && f[2].includes("`"))) {
+      fence = { ch: f[1][0], len: f[1].length };
+      out.push(line);
+      continue;
+    }
+    const m = DISPLAY_OPEN_RE.exec(line);
+    if (!m) {
+      out.push(line);
+      continue;
+    }
+    const head = m[1] + (m[2] ?? "");
+    const cont = m[1] + " ".repeat(m[2]?.length ?? 0);
+    const rest = m[3];
+    const same = displayCloseAt(rest);
+    if (same !== -1) {
+      const body = rest.slice(0, same).trim();
+      if (body) out.push(head + "$$", cont + body, cont + "$$");
+      else out.push(line);
+      continue;
+    }
+    // "\\[x\\] trailing text" is not a block; don't pair it with a later line.
+    if (/(?:^|[^\\])(?:\\\\)*\\\]/.test(rest)) {
+      out.push(line);
+      continue;
+    }
+    let end = -1;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (isBlankLine(lines[j]) || FENCE_RE.test(lines[j])) break;
+      if (displayCloseAt(lines[j]) !== -1) {
+        end = j;
+        break;
+      }
+    }
+    if (end === -1) {
+      out.push(line);
+      continue;
+    }
+    const last = lines[end].slice(0, displayCloseAt(lines[end])).trimEnd();
+    out.push(head + "$$");
+    if (rest.trim()) out.push(cont + rest.trim());
+    out.push(...lines.slice(i + 1, end));
+    if (!isBlankLine(last)) out.push(last);
+    out.push(cont + "$$");
+    i = end;
+  }
+  return out.join("\n");
+}
+
 const ESCAPE_RE = /\\([!-/:-@[-`{-~])/g;
 const unescape = (s: string) => s.replace(ESCAPE_RE, "$1");
 
@@ -104,7 +215,7 @@ export function remarkStrictInlineMath() {
         const raw = s !== undefined && e !== undefined ? src.slice(s, e) : null;
         // Skip nodes with character references: re-deriving their text from
         // source would leave "&amp;" undecoded.
-        if (raw === null || !raw.includes("$") || raw.includes("&")) continue;
+        if (raw === null || !(raw.includes("$") || raw.includes("\\(")) || raw.includes("&")) continue;
         const parts = splitStrictInlineMath(raw);
         if (!parts.some((p) => p.math)) continue;
         const repl = parts.map((p) =>
