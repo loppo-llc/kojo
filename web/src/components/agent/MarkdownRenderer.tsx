@@ -3,7 +3,8 @@ import ReactMarkdown, { type Options as ReactMarkdownOptions } from "react-markd
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import remarkMath from "remark-math";
-import { normalizeDisplayBracketMath, remarkStrictInlineMath } from "./mathDelimiters";
+import { normalizeLatexMathDelimiters } from "./latexDelimiters";
+import { remarkStrictInlineMath } from "./mathDelimiters";
 
 type PluginList = NonNullable<ReactMarkdownOptions["rehypePlugins"]>;
 
@@ -214,7 +215,8 @@ export function MarkdownRenderer({ content, processText, blockRemoteImages }: Ma
     [processText, blockRemoteImages],
   );
 
-  const source = useMemo(() => normalizeDisplayBracketMath(content), [content]);
+  // LaTeX `\(...\)` / `\[...\]` -> the `$$` forms remark-math understands.
+  const source = useMemo(() => normalizeLatexMathDelimiters(content), [content]);
   const [katex, setKatex] = useState<PluginList | null>(katexPlugins);
   const [needsKatex, setNeedsKatex] = useState(false);
   useEffect(() => {
