@@ -25,6 +25,7 @@ describe("normalizeLatexMathDelimiters: \\(...\\)", () => {
       "[l](https://e.com/\\(x\\))",
       "![\\(x\\)](a.png)",
       "[l]: https://e.com/\\(x\\)",
+      "see https://e.com/\\(x\\) now",
       "$$\n\\(x\\)\n$$",
     ]) {
       expect(n(s)).toBe(s);

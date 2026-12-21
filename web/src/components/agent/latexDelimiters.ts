@@ -1,5 +1,6 @@
 import { unified } from "unified";
 import remarkParse from "remark-parse";
+import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
 // `\[` opening a display block: blockquote markers / indentation and an
@@ -38,7 +39,10 @@ const PROTECTED_TYPES = new Set([
   "image",
   "definition",
 ]);
-const protectParser = unified().use(remarkParse).use(remarkMath, { singleDollarTextMath: false });
+const protectParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkMath, { singleDollarTextMath: false });
 
 interface PosNode {
   type: string;
@@ -53,8 +57,9 @@ function protectedRanges(src: string): [number, number][] {
     const e = n.position?.end.offset;
     const kids = n.children ?? [];
     const labelEnd = kids[kids.length - 1]?.position?.end.offset;
-    // `<https://...>` autolinks have the URL itself as their label: protect it whole.
-    if (n.type === "link" && labelEnd !== undefined && s !== undefined && e !== undefined && src[s] !== "<") {
+    // Autolinks (`<https://...>`, bare GFM URLs) have the URL itself as their
+    // label, so only `[label](...)` links get their label processed.
+    if (n.type === "link" && labelEnd !== undefined && s !== undefined && e !== undefined && src[s] === "[") {
       out.push([labelEnd, e]); // `](dest "title")`
       kids.forEach(walk);
     } else if (PROTECTED_TYPES.has(n.type) && s !== undefined && e !== undefined) out.push([s, e]);
