@@ -10,12 +10,14 @@
 //   claude-fable-5-2 :  8 / 40   (cache read 0.025x, not 0.1x — see below)
 //   claude-fable-5-1 : 10 / 50   (cache read 0.025x, not 0.1x — see below)
 //   claude-fable-5   : 10 / 50
+//   claude-opus-5-6  :  4 / 20   (cache read 0.05x, not 0.1x — see below)
 //   claude-opus-5-5  :  4 / 20   (cache read 0.05x, not 0.1x — see below)
 //   claude-opus-5    :  5 / 25
 //   claude-opus-4-8  :  5 / 25
 //   claude-opus-4-7  :  5 / 25
 //   claude-opus-4-6  :  5 / 25
-//   claude-sonnet-5-5:  2 / 10
+//   claude-sonnet-5-6:  2 / 10   (cache read 0.05x, not 0.1x — see below)
+//   claude-sonnet-5-5:  2 / 10   (cache read 0.05x, not 0.1x — see below)
 //   claude-sonnet-5  :  2 / 10   (launched as a $2/$10 intro price with a
 //                                 $3/$15 step-up on 2026-09-01; the pricing
 //                                 page (fetched 2026-09-29, footnote 3) says
@@ -43,8 +45,8 @@
 // The whole request bills at the long-context tier. kojo prices the short-
 // context tier only, so estimates understate very large turns by up to 2x.
 //
-// claude-fable-5-2, claude-fable-5-1 and claude-opus-5-5 are the ids in this
-// table that depart from the 0.1x cache-read rule:
+// claude-fable-5-2, claude-fable-5-1, claude-opus-5-6, claude-opus-5-5,
+// claude-sonnet-5-6 and claude-sonnet-5-5 depart from the 0.1x cache-read rule:
 //   - https://platform.claude.com/docs/en/models/fable-5-2/overview (fetched
 //     2026-11-10) lists Fable 5.2 at $8 input / $40 output, 5m cache write
 //     $10 (the usual 1.25x) and cache read $0.20, i.e. still 0.025x.
@@ -53,12 +55,13 @@
 //     base input rate, i.e. $0.25/1M against Fable 5's $1/1M. Everything else
 //     about the two Fable models — input, output, both cache-write TTLs — is
 //     identical.
-//   - https://platform.claude.com/docs/en/models/opus-5-5/overview (fetched
-//     2026-09-23) lists Opus 5.5 at $4 input / $20 output, 5m cache write
-//     $5 (the usual 1.25x) but cache read $0.20, i.e. 0.05x.
-// (Mythos 5.1 / 5.2 carry the same exception, but kojo does not offer them: the
-// models are gated behind Anthropic's trusted access, so it never reaches
-// toolModels.ts and has no row here.)
+//   - https://platform.claude.com/docs/en/about-claude/pricing (fetched
+//     2026-12-22, footnote 2) prices cache hits and refreshes on Opus 5.6,
+//     Opus 5.5 ($4/$20, cache read $0.20), Sonnet 5.6 and Sonnet 5.5 ($2/$10,
+//     cache read $0.10) at 0.05x the base input rate.
+// (Mythos 5.1 / 5.2 carry the same 0.025x exception, but kojo does not offer
+// them: the models are gated behind Anthropic's trusted access, so they never
+// reach toolModels.ts and have no row here.)
 //
 // Models not in the table (fable-5 bare id, gpt-*, custom-* endpoints, "")
 // return undefined from priceModel → no cost is shown.
@@ -78,7 +81,8 @@ export interface ModelPricing {
  * Anthropic: cache read 0.1x, cache write 5m 1.25x base input.
  *
  * The cache-read multiplier is an option rather than a constant because Fable
- * 5.1 / 5.2 read cache at 0.025x and Opus 5.5 at 0.05x. It is named at the call site on purpose: the
+ * 5.1 / 5.2 read cache at 0.025x and Opus 5.6 / 5.5 and Sonnet 5.6 / 5.5 at
+ * 0.05x. It is named at the call site on purpose: the
  * third positional argument of pricedXai below is a dollar rate, and two
  * neighbouring helpers whose third argument means different things is exactly
  * the mix-up that would misprice a model by 10x.
@@ -118,14 +122,17 @@ const CANONICAL_PRICING: Record<string, ModelPricing> = {
   "claude-fable-5-2": pricedAnthropic(8, 40, { cacheReadRate: 0.025 }),
   "claude-fable-5-1": pricedAnthropic(10, 50, { cacheReadRate: 0.025 }),
   "claude-fable-5": pricedAnthropic(10, 50),
+  "claude-opus-5-6": pricedAnthropic(4, 20, { cacheReadRate: 0.05 }),
   "claude-opus-5-5": pricedAnthropic(4, 20, { cacheReadRate: 0.05 }),
   "claude-opus-5": pricedAnthropic(5, 25),
   "claude-opus-4-8": pricedAnthropic(5, 25),
   "claude-opus-4-7": pricedAnthropic(5, 25),
   "claude-opus-4-6": pricedAnthropic(5, 25),
-  // https://platform.claude.com/docs/en/models/sonnet-5-5/overview (fetched
-  // 2026-09-29): $2 / $10, 5m cache write $2.50, cache read $0.20 (0.1x).
-  "claude-sonnet-5-5": pricedAnthropic(2, 10),
+  // https://platform.claude.com/docs/en/about-claude/pricing (fetched
+  // 2026-12-22, footnote 2): Sonnet 5.6 and Sonnet 5.5 bill $2 / $10, 5m
+  // cache write $2.50, cache read $0.10 (0.05x). Sonnet 5 stays at 0.1x.
+  "claude-sonnet-5-6": pricedAnthropic(2, 10, { cacheReadRate: 0.05 }),
+  "claude-sonnet-5-5": pricedAnthropic(2, 10, { cacheReadRate: 0.05 }),
   "claude-sonnet-5": pricedAnthropic(2, 10),
   "claude-sonnet-4-6": pricedAnthropic(3, 15),
   // Haiku 5.5 has two rate cards chosen per request by prompt length: $0.10 /
@@ -143,18 +150,12 @@ const CANONICAL_PRICING: Record<string, ModelPricing> = {
 };
 
 // kojo agent.model aliases (see web/src/lib/toolModels.ts) mapped to a
-// canonical id. "opus" → Opus 5.5, "sonnet" → Sonnet 5, "haiku" → Haiku 5.5,
-// "fable" → Fable 5.2.
-// The "opus" and "fable" aliases follow what the installed claude CLI
-// resolves them to: 2.1.276 mapped "opus" to claude-opus-5; 2.1.321's model
-// catalog maps it to claude-opus-5-5, "haiku" to claude-haiku-5-5 and adds
-// "fable" → claude-fable-5-2 (Anthropic API). "sonnet" resolves to claude-sonnet-5 up to CLI 2.1.282 and to
-// claude-sonnet-5-5 from 2.1.284 (Anthropic API); both bill $2/$10, so the
-// estimate is right on either side of that update.
+// canonical id. "opus" → Opus 5.6, "sonnet" → Sonnet 5.6, "haiku" → Haiku 5.5,
+// "fable" → Fable 5.2, matching Claude Code 2.1.354 on the Anthropic API.
 const ALIASES: Record<string, string> = {
-  opus: "claude-opus-5-5",
+  opus: "claude-opus-5-6",
   fable: "claude-fable-5-2",
-  sonnet: "claude-sonnet-5",
+  sonnet: "claude-sonnet-5-6",
   haiku: "claude-haiku-5-5",
 };
 

@@ -3,9 +3,9 @@ import { priceModel, estimateTurnCost } from "./pricing";
 
 describe("priceModel", () => {
   it("resolves aliases to canonical pricing", () => {
-    expect(priceModel("opus")).toEqual(priceModel("claude-opus-5-5"));
+    expect(priceModel("opus")).toEqual(priceModel("claude-opus-5-6"));
     expect(priceModel("fable")).toEqual(priceModel("claude-fable-5-2"));
-    expect(priceModel("sonnet")).toEqual(priceModel("claude-sonnet-5"));
+    expect(priceModel("sonnet")).toEqual(priceModel("claude-sonnet-5-6"));
     expect(priceModel("haiku")).toEqual(priceModel("claude-haiku-5-5"));
   });
 
@@ -36,31 +36,37 @@ describe("priceModel", () => {
     expect(priceModel("claude-sonnet-4-6")?.output).toBe(15);
   });
 
-  it("prices Sonnet 5.5 and Sonnet 5 at $2/$10 with a 0.1x cache read", () => {
+  it("prices Sonnet 5.6 and Sonnet 5.5 at $2/$10 with a 0.05x cache read, and Sonnet 5 at 0.1x", () => {
     // https://platform.claude.com/docs/en/about-claude/pricing (fetched
-    // 2026-09-29): both rows list $2 input, $2.50 5m write, $0.20 read,
-    // $10 output; Sonnet 5's $3/$15 step-up was cancelled.
-    for (const m of ["claude-sonnet-5-5", "claude-sonnet-5", "sonnet"]) {
+    // 2026-12-22, footnote 2): Sonnet 5.6 and Sonnet 5.5 read cache at 0.05x
+    // ($0.10/MTok); Sonnet 5 stays at 0.1x ($0.20/MTok).
+    for (const m of ["claude-sonnet-5-6", "claude-sonnet-5-5", "sonnet"]) {
       expect(priceModel(m)).toEqual({
         input: 2,
         output: 10,
-        cacheRead: 0.2,
+        cacheRead: 0.1,
         cacheWrite: 2.5,
       });
     }
+    expect(priceModel("claude-sonnet-5")).toEqual({
+      input: 2,
+      output: 10,
+      cacheRead: 0.2,
+      cacheWrite: 2.5,
+    });
   });
 
-  it("prices Opus 5.5 at $4/$20 with a 0.05x cache read", () => {
-    // https://platform.claude.com/docs/en/models/opus-5-5/overview: input $4,
+  it("prices Opus 5.6 and Opus 5.5 at $4/$20 with a 0.05x cache read", () => {
+    // https://platform.claude.com/docs/en/models/opus-5-6/overview: input $4,
     // output $20, 5m cache write $5, cache read $0.20.
-    expect(priceModel("claude-opus-5-5")).toEqual({
-      input: 4,
-      output: 20,
-      cacheRead: 0.2,
-      cacheWrite: 5,
-    });
-    // claude CLI 2.1.321 resolves the opus alias to Opus 5.5.
-    expect(priceModel("opus")).toEqual(priceModel("claude-opus-5-5"));
+    for (const m of ["claude-opus-5-6", "claude-opus-5-5", "opus"]) {
+      expect(priceModel(m)).toEqual({
+        input: 4,
+        output: 20,
+        cacheRead: 0.2,
+        cacheWrite: 5,
+      });
+    }
   });
 
   it("prices Fable 5.2 at $8/$40 with a 0.025x cache read", () => {

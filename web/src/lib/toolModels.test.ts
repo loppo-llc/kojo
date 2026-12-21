@@ -43,19 +43,23 @@ describe("toolModels — Opus 5 / effort defaults", () => {
     }
   });
 
-  it("lists claude-opus-5-5 directly below the opus alias", () => {
+  it("lists claude-opus-5-6 directly below the opus alias and above claude-opus-5-5", () => {
     const models = modelsForTool("claude");
+    expect(models).toContain("claude-opus-5-6");
     expect(models).toContain("claude-opus-5-5");
-    expect(models.indexOf("claude-opus-5-5")).toBe(models.indexOf("opus") + 1);
+    expect(models.indexOf("claude-opus-5-6")).toBe(models.indexOf("opus") + 1);
+    expect(models.indexOf("claude-opus-5-6")).toBe(models.indexOf("claude-opus-5-5") - 1);
     expect(models.indexOf("claude-opus-5-5")).toBe(models.indexOf("claude-opus-5") - 1);
   });
 
-  it("Opus 5.5 supports xhigh and max but defaults to medium", () => {
-    // https://platform.claude.com/docs/en/build-with-claude/effort: Opus 5.5
-    // supports all five levels and is the only Claude model defaulting to
-    // medium.
-    expect(effortLevelsForModel("claude-opus-5-5")).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(defaultEffortForModel("claude-opus-5-5")).toBe("medium");
+  it("Opus 5.6 and Opus 5.5 support xhigh and max and default to medium", () => {
+    // https://platform.claude.com/docs/en/build-with-claude/effort (fetched
+    // 2026-12-22): Opus 5.6 and Opus 5.5 support all five levels and default
+    // to medium.
+    for (const m of ["claude-opus-5-6", "claude-opus-5-5"]) {
+      expect(effortLevelsForModel(m)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+      expect(defaultEffortForModel(m)).toBe("medium");
+    }
   });
 
   it("Opus 5 supports xhigh and max but defaults to high", () => {
@@ -79,14 +83,14 @@ describe("toolModels — Opus 5 / effort defaults", () => {
     expect(defaultEffortForModel("claude-opus-4-6")).toBe("high");
   });
 
-  it("opus alias is treated as Opus 5.5: supports xhigh, defaults to medium", () => {
-    // claude CLI 2.1.321 resolves "opus" to claude-opus-5-5.
+  it("opus alias is treated as Opus 5.6: supports xhigh, defaults to medium", () => {
+    // claude CLI 2.1.354 resolves "opus" to claude-opus-5-6.
     expect(effortLevelsForModel("opus")).toContain("xhigh");
     expect(defaultEffortForModel("opus")).toBe("medium");
   });
 
   it("haiku alias is treated as Haiku 5.5: full ladder, defaults to medium", () => {
-    // claude CLI 2.1.321 resolves "haiku" to claude-haiku-5-5.
+    // claude CLI 2.1.321+ resolves "haiku" to claude-haiku-5-5.
     for (const m of ["haiku", "claude-haiku-5-5"]) {
       expect(effortLevelsForModel(m)).toEqual(["low", "medium", "high", "xhigh", "max"]);
       expect(defaultEffortForModel(m)).toBe("medium");
@@ -95,16 +99,25 @@ describe("toolModels — Opus 5 / effort defaults", () => {
     expect(models.indexOf("claude-haiku-5-5")).toBe(models.indexOf("haiku") + 1);
   });
 
-  it("sonnet supports xhigh and defaults to high", () => {
-    // The alias resolves to Sonnet 5 / Sonnet 5.5, both xhigh-capable.
-    expect(effortLevelsForModel("sonnet")).toContain("xhigh");
-    expect(defaultEffortForModel("sonnet")).toBe("high");
+  it("sonnet alias is treated as Sonnet 5.6: full ladder, defaults to medium", () => {
+    // claude CLI 2.1.354 resolves "sonnet" to claude-sonnet-5-6.
+    expect(effortLevelsForModel("sonnet")).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(defaultEffortForModel("sonnet")).toBe("medium");
   });
 
-  it("lists claude-sonnet-5-5 directly below the sonnet alias", () => {
+  it("lists claude-sonnet-5-6 directly below the sonnet alias and above claude-sonnet-5-5", () => {
     const models = modelsForTool("claude");
-    expect(models.indexOf("claude-sonnet-5-5")).toBe(models.indexOf("sonnet") + 1);
+    expect(models).toContain("claude-sonnet-5-6");
+    expect(models.indexOf("claude-sonnet-5-6")).toBe(models.indexOf("sonnet") + 1);
+    expect(models.indexOf("claude-sonnet-5-6")).toBe(models.indexOf("claude-sonnet-5-5") - 1);
     expect(models.indexOf("claude-sonnet-5-5")).toBe(models.indexOf("claude-sonnet-5") - 1);
+  });
+
+  it("Sonnet 5.6 supports all five levels and defaults to medium", () => {
+    // https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+    // (fetched 2026-12-22): default effort medium; full low..max ladder.
+    expect(effortLevelsForModel("claude-sonnet-5-6")).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(defaultEffortForModel("claude-sonnet-5-6")).toBe("medium");
   });
 
   it("Sonnet 5.5 supports all five levels and defaults to high", () => {

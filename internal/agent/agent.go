@@ -168,18 +168,14 @@ func NormalizeThinkingMode(mode string) string {
 
 // xhighModels lists models that support the "xhigh" effort level.
 // Anthropic: https://platform.claude.com/docs/en/build-with-claude/effort
-// (fetched 2026-09-29) lists xhigh for Fable 5.1 / Fable 5 / Opus 5.5 /
-// Opus 5 / Opus 4.8 / Opus 4.7 / Sonnet 5.5 / Sonnet 5; Opus 5.5 and
-// Sonnet 5.5 support all five levels like Opus 5. Fable 5.2 (2026-11-09,
-// https://platform.claude.com/docs/en/models/fable-5-2/overview) keeps
-// Fable 5.1's five-level ladder. The "sonnet" alias resolves to Sonnet 5
-// (claude CLI up to 2.1.282) or Sonnet 5.5 (2.1.284+) on the Anthropic API,
-// both xhigh-capable; "fable" is claude CLI 2.1.321's alias for the newest
-// Fable (claude-fable-5-2). Haiku 5.5 takes effort low through max (default
-// medium), and 2.1.321 resolves the "haiku" alias to it (Haiku 4.5 had no
-// effort parameter at all).
+// (fetched 2026-12-22) states Claude 4.7 and later models all support the
+// full five-level ladder (low..max): Fable 5.2 / 5.1 / 5, Opus 5.6 / 5.5 /
+// 5 / 4.8 / 4.7, Sonnet 5.6 / 5.5 / 5, and Haiku 5.5. In Claude Code
+// 2.1.354 on the Anthropic API, "opus" resolves to claude-opus-5-6,
+// "sonnet" to claude-sonnet-5-6, "fable" to claude-fable-5-2, and "haiku"
+// to claude-haiku-5-5.
 var xhighModels = map[string]bool{
-	"opus": true, "sonnet": true, "fable": true, "haiku": true, "claude-haiku-5-5": true, "claude-sonnet-5-5": true, "claude-sonnet-5": true, "claude-opus-5-5": true, "claude-opus-5": true, "claude-fable-5-2": true, "claude-fable-5-1": true, "claude-fable-5": true, "claude-opus-4-8": true, "claude-opus-4-7": true,
+	"opus": true, "sonnet": true, "fable": true, "haiku": true, "claude-haiku-5-5": true, "claude-sonnet-5-6": true, "claude-sonnet-5-5": true, "claude-sonnet-5": true, "claude-opus-5-6": true, "claude-opus-5-5": true, "claude-opus-5": true, "claude-fable-5-2": true, "claude-fable-5-1": true, "claude-fable-5": true, "claude-opus-4-8": true, "claude-opus-4-7": true,
 	// grok CLI 1.0.40's models_cache.json advertises xhigh for grok-4.7,
 	// grok-4.7-build-fast and grok-4.6 but only low/medium/high for
 	// grok-4.5; none offers max. Keep this in sync with
