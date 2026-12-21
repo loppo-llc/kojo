@@ -42,6 +42,7 @@ describe("normalizeDisplayBracketMath", () => {
     expect(n("- 式\n  \\[\n  x\n  \\]")).toBe("- 式\n  $$\n  x\n  $$");
     expect(n("1. \\[ x \\]")).toBe("1. $$\n   x\n   $$");
     expect(n("> \\[\n> x\n> \\]")).toBe("> $$\n> x\n> $$");
+    expect(n("- \\[\nx\n\\]")).toBe("- $$\n  x\n  $$");
   });
   it("leaves prose, code and unterminated blocks alone", () => {
     for (const s of [
@@ -53,6 +54,12 @@ describe("normalizeDisplayBracketMath", () => {
       "```\n\\[\nx\n\\]\n```",
       "~~~~\n\\[ x \\]\n~~~~",
       "\\[ x \\\\]",
+      "para\n\n    \\[ x \\]",
+      "`a\n\\[ x \\]\nb`",
+      "<div>\n\\[ x \\]\n</div>",
+      "$$\n\\[ x \\]\n$$",
+      "- ```\n  \\[ x \\]\n  ```",
+      "> \\[\nx\n\\]",
     ]) {
       expect(n(s)).toBe(s);
     }

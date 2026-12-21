@@ -1,3 +1,7 @@
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkMath from "remark-math";
+
 /**
  * Strict `$...$` inline math for chat markdown.
  *
@@ -97,11 +101,14 @@ function findParenClose(s: string, from: number): number {
   return -1;
 }
 
-// `\[` opening a display block: optional blockquote markers / indentation and
-// an optional list marker, then `\[` as the first thing on the line.
+// `\[` opening a display block: blockquote markers / indentation and an
+// optional list marker, then `\[` as the first thing on the line.
 const DISPLAY_OPEN_RE = /^((?:[ \t]*>)*[ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+)?\\\[(.*)$/;
-const FENCE_RE = /^(?:(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$/;
+const QUOTE_RE = /^((?:[ \t]*>[ \t]?)*)(.*)$/;
+const quoteDepth = (q: string) => q.split(">").length - 1;
 const isBlankLine = (l: string) => /^[ \t>]*$/.test(l);
+// `\]` somewhere in the rest of the opener line, not escaped.
+const INNER_CLOSE_RE = /(?:^|[^\\])(?:\\\\)*\\\]/;
 
 /** Index of the `\` of a `\]` that ends `line` (trailing blanks allowed), else -1. */
 function displayCloseAt(line: string): number {
@@ -113,39 +120,59 @@ function displayCloseAt(line: string): number {
   return (t.length - 2 - k) % 2 === 1 ? t.length - 2 : -1;
 }
 
+// Source ranges where `\[` must stay literal: code (fenced, indented,
+// inline), raw HTML and existing `$`/`$$` math. Found with a real CommonMark
+// parse so container prefixes, indentation rules and multi-line code spans
+// are handled the same way react-markdown will see them.
+const PROTECTED_TYPES = new Set(["code", "inlineCode", "html", "math", "inlineMath"]);
+const protectParser = unified().use(remarkParse).use(remarkMath, { singleDollarTextMath: false });
+
+interface PosNode {
+  type: string;
+  children?: PosNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+}
+
+function protectedRanges(src: string): [number, number][] {
+  const out: [number, number][] = [];
+  const walk = (n: PosNode) => {
+    const s = n.position?.start.offset;
+    const e = n.position?.end.offset;
+    if (PROTECTED_TYPES.has(n.type) && s !== undefined && e !== undefined) out.push([s, e]);
+    else n.children?.forEach(walk);
+  };
+  walk(protectParser.parse(src) as PosNode);
+  return out;
+}
+
 /**
  * Rewrites LaTeX display math written as `\[ ... \]` into `$$` math flow.
  * Only line-level blocks are converted: `\[` must start its line (after
  * blockquote / list markers) and `\]` must end one, with no blank line in
- * between, so an escaped bracket in prose ("see \[1\] below") is left alone.
- * Fenced code blocks are skipped; an unterminated `\[` (e.g. mid-stream) is
- * left as-is.
+ * between and the same blockquote depth throughout, so an escaped bracket in
+ * prose ("see \[1\] below") is left alone. Code, HTML and existing math are
+ * skipped; an unterminated `\[` (e.g. mid-stream) is left as-is.
  */
 export function normalizeDisplayBracketMath(src: string): string {
   if (!src.includes("\\[")) return src;
   const lines = src.split("\n");
+  const starts: number[] = [];
+  for (let i = 0, off = 0; i < lines.length; off += lines[i].length + 1, i++) starts.push(off);
+  let ranges: [number, number][] | null = null;
+  const isProtected = (off: number) =>
+    (ranges ??= protectedRanges(src)).some(([s, e]) => off >= s && off < e);
+
   const out: string[] = [];
-  let fence: { ch: string; len: number } | null = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const f = FENCE_RE.exec(line);
-    if (fence) {
-      if (f && f[1][0] === fence.ch && f[1].length >= fence.len && !f[2].trim()) fence = null;
-      out.push(line);
-      continue;
-    }
-    if (f && !(f[1][0] === "`" && f[2].includes("`"))) {
-      fence = { ch: f[1][0], len: f[1].length };
-      out.push(line);
-      continue;
-    }
     const m = DISPLAY_OPEN_RE.exec(line);
-    if (!m) {
+    const marker = m?.[2] ?? "";
+    if (!m || isProtected(starts[i] + m[1].length + marker.length)) {
       out.push(line);
       continue;
     }
-    const head = m[1] + (m[2] ?? "");
-    const cont = m[1] + " ".repeat(m[2]?.length ?? 0);
+    const head = m[1] + marker;
+    const cont = m[1] + " ".repeat(marker.length);
     const rest = m[3];
     const same = displayCloseAt(rest);
     if (same !== -1) {
@@ -155,15 +182,26 @@ export function normalizeDisplayBracketMath(src: string): string {
       continue;
     }
     // "\\[x\\] trailing text" is not a block; don't pair it with a later line.
-    if (/(?:^|[^\\])(?:\\\\)*\\\]/.test(rest)) {
+    if (INNER_CLOSE_RE.test(rest)) {
       out.push(line);
       continue;
     }
+    const [openQuote] = QUOTE_RE.exec(line)!.slice(1);
+    const depth = quoteDepth(openQuote);
+    // Body lines must stay inside the list item: indent lazy ones to its content column.
+    const indent = cont.length - openQuote.length;
+    const fit = (l: string): string | null => {
+      const [, q, r] = QUOTE_RE.exec(l)!;
+      if (quoteDepth(q) !== depth) return null;
+      const lead = r.length - r.trimStart().length;
+      return lead >= indent ? l : q + " ".repeat(indent) + r.trimStart();
+    };
     let end = -1;
     for (let j = i + 1; j < lines.length; j++) {
-      if (isBlankLine(lines[j]) || FENCE_RE.test(lines[j])) break;
-      if (displayCloseAt(lines[j]) !== -1) {
-        end = j;
+      if (isBlankLine(lines[j]) || fit(lines[j]) === null) break;
+      const c = displayCloseAt(lines[j]);
+      if (c !== -1) {
+        if (!isProtected(starts[j] + c)) end = j;
         break;
       }
     }
@@ -174,8 +212,8 @@ export function normalizeDisplayBracketMath(src: string): string {
     const last = lines[end].slice(0, displayCloseAt(lines[end])).trimEnd();
     out.push(head + "$$");
     if (rest.trim()) out.push(cont + rest.trim());
-    out.push(...lines.slice(i + 1, end));
-    if (!isBlankLine(last)) out.push(last);
+    for (let j = i + 1; j < end; j++) out.push(fit(lines[j])!);
+    if (!isBlankLine(last)) out.push(fit(last)!);
     out.push(cont + "$$");
     i = end;
   }
