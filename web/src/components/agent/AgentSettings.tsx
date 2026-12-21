@@ -252,8 +252,8 @@ export function AgentSettings() {
   const [avatarWarning, setAvatarWarning] = useState("");
   const [generatingSprite, setGeneratingSprite] = useState(false);
   // The pixel-art sprite panel is auxiliary: hidden until picked from the
-  // Generate menu. Keyed by agent so switching agents closes it.
-  const [spriteOpenFor, setSpriteOpenFor] = useState<string | null>(null);
+  // Generate menu, and closed again whenever the route switches agents.
+  const [spriteOpen, setSpriteOpen] = useState(false);
   const avatarProviders = useAvatarImageProviders();
   const [personaPrompt, setPersonaPrompt] = useState("");
   const [generatingPersona, setGeneratingPersona] = useState(false);
@@ -426,6 +426,7 @@ export function AgentSettings() {
     setCustomAPIKeyStatusKnown(false);
     setCustomNoAuth(false);
     setCustomAPIKeySaving(false);
+    setSpriteOpen(false);
     // Run agent + workspace-file fetches in parallel via allSettled so a
     // 404 on one endpoint (e.g. /user-context against a server that
     // hasn't been rebuilt) doesn't blank out the rest of the form. The
@@ -1453,7 +1454,7 @@ export function AgentSettings() {
               </Button>
               <AvatarGenerateButton
                 onGenerate={handleGenerateAvatar}
-                onSprite={() => setSpriteOpenFor(agent.id)}
+                onSprite={() => setSpriteOpen(true)}
                 generating={generatingAvatar}
                 generateDisabled={
                   generatingAvatar ||
@@ -1476,7 +1477,7 @@ export function AgentSettings() {
           </div>
 
           <div className="mb-4 space-y-3">
-            {spriteOpenFor === agent.id && (
+            {spriteOpen && (
               <AgentSpriteRegen
                 key={agent.id}
                 agentId={agent.id}
@@ -1490,10 +1491,10 @@ export function AgentSettings() {
                   setAgent((a) => (a ? { ...a, hasAvatar: true } : a));
                   setAvatarWarning("");
                   // Adopted: the new avatar shows above; fold the panel away.
-                  setSpriteOpenFor(null);
+                  setSpriteOpen(false);
                 }}
                 onError={setError}
-                onClose={() => setSpriteOpenFor(null)}
+                onClose={() => setSpriteOpen(false)}
               />
             )}
             <Field label={t("create.avatarPromptLabel")} help={t("create.avatarPromptHelp")}>

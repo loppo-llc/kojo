@@ -37,6 +37,7 @@ describe("AvatarGenerateButton", () => {
     expect(props.onSprite).toHaveBeenCalledTimes(1);
     expect(props.onGenerate).not.toHaveBeenCalled();
     expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger());
   });
 
   it("closes on an outside pointerdown and on Escape", () => {

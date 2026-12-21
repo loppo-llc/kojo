@@ -100,6 +100,9 @@ export function AvatarGenerateButton({ onGenerate, onSprite, generating, generat
             role="menuitem"
             onClick={() => {
               setOpen(false);
+              // The focused item unmounts: hand focus back to the trigger
+              // so keyboard users are not dropped to <body>.
+              triggerRef.current?.focus();
               onSprite();
             }}
             className="block w-full px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-hover focus:bg-hover focus:outline-none"
