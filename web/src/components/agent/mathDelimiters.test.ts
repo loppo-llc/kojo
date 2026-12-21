@@ -60,6 +60,9 @@ describe("normalizeDisplayBracketMath", () => {
       "$$\n\\[ x \\]\n$$",
       "- ```\n  \\[ x \\]\n  ```",
       "> \\[\nx\n\\]",
+      "\\[\n$$\ny\n$$\n\\]",
+      "\\[\n`x\ny`\n\\]",
+      "-\t\\[ x \\]",
     ]) {
       expect(n(s)).toBe(s);
     }

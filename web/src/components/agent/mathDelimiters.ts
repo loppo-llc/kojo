@@ -103,7 +103,8 @@ function findParenClose(s: string, from: number): number {
 
 // `\[` opening a display block: blockquote markers / indentation and an
 // optional list marker, then `\[` as the first thing on the line.
-const DISPLAY_OPEN_RE = /^((?:[ \t]*>)*[ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+)?\\\[(.*)$/;
+// The marker must be followed by spaces (not tabs) so its width is its length.
+const DISPLAY_OPEN_RE = /^((?:[ \t]*>)*[ \t]*)((?:[-*+]|\d{1,9}[.)]) +)?\\\[(.*)$/;
 const QUOTE_RE = /^((?:[ \t]*>[ \t]?)*)(.*)$/;
 const quoteDepth = (q: string) => q.split(">").length - 1;
 const isBlankLine = (l: string) => /^[ \t>]*$/.test(l);
@@ -159,8 +160,9 @@ export function normalizeDisplayBracketMath(src: string): string {
   const starts: number[] = [];
   for (let i = 0, off = 0; i < lines.length; off += lines[i].length + 1, i++) starts.push(off);
   let ranges: [number, number][] | null = null;
-  const isProtected = (off: number) =>
-    (ranges ??= protectedRanges(src)).some(([s, e]) => off >= s && off < e);
+  // True when [from, to) touches code, HTML or existing math.
+  const isProtected = (from: number, to = from + 1) =>
+    (ranges ??= protectedRanges(src)).some(([s, e]) => from < e && to > s);
 
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -201,7 +203,8 @@ export function normalizeDisplayBracketMath(src: string): string {
       if (isBlankLine(lines[j]) || fit(lines[j]) === null) break;
       const c = displayCloseAt(lines[j]);
       if (c !== -1) {
-        if (!isProtected(starts[j] + c)) end = j;
+        // Don't swallow code or existing math sitting between the delimiters.
+        if (!isProtected(starts[i] + line.length, starts[j] + c + 2)) end = j;
         break;
       }
     }
