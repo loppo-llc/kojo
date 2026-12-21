@@ -23,7 +23,8 @@ function displayCloseAt(line: string): number {
 }
 
 // Source ranges that must stay literal: code (fenced, indented, inline), raw
-// HTML, links (destinations may contain `\(`) and existing `$`/`$$` math.
+// HTML, link destinations / titles (may contain `\(`), images, definitions
+// and existing `$`/`$$` math. Link labels are still processed.
 // Found with a real CommonMark parse so container prefixes, indentation rules
 // and multi-line code spans match what react-markdown will see.
 const PROTECTED_TYPES = new Set([
@@ -49,8 +50,14 @@ function protectedRanges(src: string): [number, number][] {
   const walk = (n: PosNode) => {
     const s = n.position?.start.offset;
     const e = n.position?.end.offset;
-    if (PROTECTED_TYPES.has(n.type) && s !== undefined && e !== undefined) out.push([s, e]);
-    else n.children?.forEach(walk);
+    const kids = n.children ?? [];
+    const labelEnd = kids[kids.length - 1]?.position?.end.offset;
+    // `<https://...>` autolinks have the URL itself as their label: protect it whole.
+    if (n.type === "link" && labelEnd !== undefined && s !== undefined && e !== undefined && src[s] !== "<") {
+      out.push([labelEnd, e]); // `](dest "title")`
+      kids.forEach(walk);
+    } else if (PROTECTED_TYPES.has(n.type) && s !== undefined && e !== undefined) out.push([s, e]);
+    else kids.forEach(walk);
   };
   walk(protectParser.parse(src) as PosNode);
   return out;

@@ -6,6 +6,8 @@ describe("normalizeLatexMathDelimiters: \\(...\\)", () => {
     expect(n("対象は \\(Q(s,a)\\) というより")).toBe("対象は $$Q(s,a)$$ というより");
     expect(n("\\( \\pi^* \\) と \\(a^*\\)")).toBe("$$\\pi^*$$ と $$a^*$$");
     expect(n("\\(a \\\\ b\\) \\(x \\& y\\)")).toBe("$$a \\\\ b$$ $$x \\& y$$");
+    expect(n("[\\(x\\)](https://e.com/\\(y\\))")).toBe("[$$x$$](https://e.com/\\(y\\))");
+    expect(n("<https://e.com/\\(y\\)> \\(z\\)")).toBe("<https://e.com/\\(y\\)> $$z$$");
   });
   it("leaves escaped, empty, unterminated and protected spans alone", () => {
     for (const s of [
@@ -20,6 +22,8 @@ describe("normalizeLatexMathDelimiters: \\(...\\)", () => {
       "```\n\\(x\\)\n```",
       "    \\(x\\)",
       "[l](https://e.com/\\(x\\))",
+      "![\\(x\\)](a.png)",
+      "[l]: https://e.com/\\(x\\)",
       "$$\n\\(x\\)\n$$",
     ]) {
       expect(n(s)).toBe(s);
