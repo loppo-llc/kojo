@@ -7,6 +7,7 @@ describe("normalizeLatexMathDelimiters: \\(...\\)", () => {
     expect(n("\\( \\pi^* \\) と \\(a^*\\)")).toBe("$$\\pi^*$$ と $$a^*$$");
     expect(n("\\(a \\\\ b\\) \\(x \\& y\\)")).toBe("$$a \\\\ b$$ $$x \\& y$$");
     expect(n("[\\(x\\)](https://e.com/\\(y\\))")).toBe("[$$x$$](https://e.com/\\(y\\))");
+    expect(n("\\(x\\)\\(y\\) $\\(z\\)$")).toBe("$$x$$ $$y$$ $ $$z$$ $");
     expect(n("<https://e.com/\\(y\\)> \\(z\\)")).toBe("<https://e.com/\\(y\\)> $$z$$");
   });
   it("leaves escaped, empty, unterminated and protected spans alone", () => {
@@ -62,6 +63,7 @@ describe("normalizeLatexMathDelimiters: \\[...\\]", () => {
       "$$\n\\[ x \\]\n$$",
       "- ```\n  \\[ x \\]\n  ```",
       "> \\[\nx\n\\]",
+      "- \\[\nx\n- next\n\\]",
       "\\[\n$$\ny\n$$\n\\]",
       "\\[\n`x\ny`\n\\]",
       "-\t\\[ x \\]",

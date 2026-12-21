@@ -6,6 +6,7 @@ import remarkMath from "remark-math";
 // optional list marker, then `\[` as the first thing on the line.
 // The marker must be followed by spaces (not tabs) so its width is its length.
 const DISPLAY_OPEN_RE = /^((?:[ \t]*>)*[ \t]*)((?:[-*+]|\d{1,9}[.)]) +)?\\\[(.*)$/;
+const LIST_ITEM_RE = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\S/;
 const QUOTE_RE = /^((?:[ \t]*>[ \t]?)*)(.*)$/;
 const quoteDepth = (q: string) => q.split(">").length - 1;
 const isBlankLine = (l: string) => /^[ \t>]*$/.test(l);
@@ -84,7 +85,10 @@ function inlineParens(line: string, base: number, isProtected: (from: number, to
       }
       const body = close === -1 ? "" : line.slice(k + 2, close).trim();
       if (body && !body.includes("$$") && !isProtected(base + k, base + close + 2)) {
-        out += "$$" + body + "$$";
+        // Keep a gap from neighbouring dollars: `$$x$$$$y$$` would parse as one span.
+        const pre = out.endsWith("$") ? " " : "";
+        const post = line[close + 2] === "$" ? " " : "";
+        out += pre + "$$" + body + "$$" + post;
         k = close + 2;
         continue;
       }
@@ -152,7 +156,10 @@ export function normalizeLatexMathDelimiters(input: string): string {
       const [, q, r] = QUOTE_RE.exec(l)!;
       if (quoteDepth(q) !== depth) return null;
       const lead = r.length - r.trimStart().length;
-      return lead >= indent ? l : q + " ".repeat(indent) + r.trimStart();
+      if (lead >= indent) return l;
+      // A less-indented list marker starts a sibling item: the block ends there.
+      if (LIST_ITEM_RE.test(r)) return null;
+      return q + " ".repeat(indent) + r.trimStart();
     };
     let end = -1;
     for (let j = i + 1; j < lines.length; j++) {
