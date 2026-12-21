@@ -23,6 +23,8 @@ interface Props {
   onBusyChange: (busy: boolean) => void;
   onApplied: () => void;
   onError: (msg: string) => void;
+  // Hides the panel (unmounting it discards a pending preview).
+  onClose?: () => void;
 }
 
 // AgentSpriteRegen draws a hatch-style pixel-art sprite for an existing
@@ -52,6 +54,7 @@ export function AgentSpriteRegen({
   onBusyChange,
   onApplied,
   onError,
+  onClose,
 }: Props) {
   const t = useT();
   const [motif, setMotif] = useState("");
@@ -158,7 +161,21 @@ export function AgentSpriteRegen({
 
   return (
     <div className="space-y-3 rounded-[10px] border border-hairline p-3">
-      <div className="text-sm font-medium text-ink">{t("settings.spriteTitle")}</div>
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-sm font-medium text-ink">{t("settings.spriteTitle")}</div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy !== ""}
+            aria-label={t("settings.spriteClose")}
+            title={t("settings.spriteClose")}
+            className="rounded-[8px] px-2 py-0.5 text-sm text-ink-faint transition-colors hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+          >
+            ✕
+          </button>
+        )}
+      </div>
       <Field label={t("settings.spriteMotifLabel")} help={t("settings.spriteMotifHelp")}>
         <Input
           value={motif}

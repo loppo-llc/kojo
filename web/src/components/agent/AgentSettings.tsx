@@ -26,6 +26,7 @@ import { StatusField } from "./fields/StatusField";
 import { WorkDirInput } from "./fields/WorkDirInput";
 import { useAvatarImageProviders } from "./useAvatarImageProviders";
 import { AgentSpriteRegen } from "./AgentSpriteRegen";
+import { AvatarGenerateButton } from "./AvatarGenerateButton";
 import {
   buildAgentSavePayload,
   defaultCodexApps,
@@ -250,6 +251,9 @@ export function AgentSettings() {
   const [avatarPrompt, setAvatarPrompt] = useState("");
   const [avatarWarning, setAvatarWarning] = useState("");
   const [generatingSprite, setGeneratingSprite] = useState(false);
+  // The pixel-art sprite panel is auxiliary: hidden until picked from the
+  // Generate menu. Keyed by agent so switching agents closes it.
+  const [spriteOpenFor, setSpriteOpenFor] = useState<string | null>(null);
   const avatarProviders = useAvatarImageProviders();
   const [personaPrompt, setPersonaPrompt] = useState("");
   const [generatingPersona, setGeneratingPersona] = useState(false);
@@ -1447,9 +1451,11 @@ export function AgentSettings() {
               <Button onClick={() => fileRef.current?.click()} disabled={generatingAvatar || generatingSprite}>
                 {t("settings.changeAvatar")}
               </Button>
-              <Button
-                onClick={handleGenerateAvatar}
-                disabled={
+              <AvatarGenerateButton
+                onGenerate={handleGenerateAvatar}
+                onSprite={() => setSpriteOpenFor(agent.id)}
+                generating={generatingAvatar}
+                generateDisabled={
                   generatingAvatar ||
                   generatingSprite ||
                   !persona.trim() ||
@@ -1457,14 +1463,8 @@ export function AgentSettings() {
                   !avatarProviders.loaded ||
                   avatarProviders.available.length === 0
                 }
-                className="flex items-center gap-1.5"
-              >
-                {generatingAvatar ? (
-                  <><span className="animate-spin">↻</span> {t("settings.generating")}</>
-                ) : (
-                  <>✨ {t("settings.generate")}</>
-                )}
-              </Button>
+                menuDisabled={generatingAvatar || generatingSprite}
+              />
               <input
                 ref={fileRef}
                 type="file"
@@ -1476,6 +1476,26 @@ export function AgentSettings() {
           </div>
 
           <div className="mb-4 space-y-3">
+            {spriteOpenFor === agent.id && (
+              <AgentSpriteRegen
+                key={agent.id}
+                agentId={agent.id}
+                disabled={generatingAvatar}
+                unavailable={!avatarProviders.loaded || avatarProviders.available.length === 0}
+                remote={!!agent.holderPeer}
+                provider={avatarProviders.providerForRequest}
+                onBusyChange={setGeneratingSprite}
+                onApplied={() => {
+                  setAvatarToken(Date.now());
+                  setAgent((a) => (a ? { ...a, hasAvatar: true } : a));
+                  setAvatarWarning("");
+                  // Adopted: the new avatar shows above; fold the panel away.
+                  setSpriteOpenFor(null);
+                }}
+                onError={setError}
+                onClose={() => setSpriteOpenFor(null)}
+              />
+            )}
             <Field label={t("create.avatarPromptLabel")} help={t("create.avatarPromptHelp")}>
               <Textarea
                 value={avatarPrompt}
@@ -1506,21 +1526,6 @@ export function AgentSettings() {
               <Banner tone="warn">{t("create.avatarProviderMissing")}</Banner>
             ) : null}
             {avatarWarning && <Banner tone="warn">{t("settings.avatarKeptWarning", { error: avatarWarning })}</Banner>}
-            <AgentSpriteRegen
-              key={agent.id}
-              agentId={agent.id}
-              disabled={generatingAvatar}
-              unavailable={!avatarProviders.loaded || avatarProviders.available.length === 0}
-              remote={!!agent.holderPeer}
-              provider={avatarProviders.providerForRequest}
-              onBusyChange={setGeneratingSprite}
-              onApplied={() => {
-                setAvatarToken(Date.now());
-                setAgent((a) => (a ? { ...a, hasAvatar: true } : a));
-                setAvatarWarning("");
-              }}
-              onError={setError}
-            />
           </div>
 
           <div className="space-y-4">

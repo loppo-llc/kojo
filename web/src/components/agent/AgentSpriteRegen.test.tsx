@@ -199,4 +199,18 @@ describe("AgentSpriteRegen", () => {
     setup({ remote: true });
     expect((drawButton() as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("closes from the header, but not while a request is in flight", async () => {
+    let resolve: (v: unknown) => void = () => {};
+    mocks.agentHatchSprite.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const onClose = vi.fn();
+    setup({ onClose });
+    const close = () => screen.getByRole("button", { name: /Close/ }) as HTMLButtonElement;
+    fireEvent.click(drawButton());
+    await waitFor(() => expect(close().disabled).toBe(true));
+    resolve({ avatarPath: "/tmp/kojo-avatar-1/a.png", motif: "m", spriteMotif: "m", spriteDetail: "", applied: false });
+    await waitFor(() => expect(close().disabled).toBe(false));
+    fireEvent.click(close());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
