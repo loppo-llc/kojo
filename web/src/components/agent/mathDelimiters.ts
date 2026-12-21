@@ -169,7 +169,8 @@ export function normalizeDisplayBracketMath(src: string): string {
     const line = lines[i];
     const m = DISPLAY_OPEN_RE.exec(line);
     const marker = m?.[2] ?? "";
-    if (!m || isProtected(starts[i] + m[1].length + marker.length)) {
+    const open = starts[i] + (m ? m[1].length + marker.length : 0);
+    if (!m || isProtected(open)) {
       out.push(line);
       continue;
     }
@@ -179,7 +180,7 @@ export function normalizeDisplayBracketMath(src: string): string {
     const same = displayCloseAt(rest);
     if (same !== -1) {
       const body = rest.slice(0, same).trim();
-      if (body) out.push(head + "$$", cont + body, cont + "$$");
+      if (body && !isProtected(open, open + 2 + same + 2)) out.push(head + "$$", cont + body, cont + "$$");
       else out.push(line);
       continue;
     }
@@ -204,7 +205,7 @@ export function normalizeDisplayBracketMath(src: string): string {
       const c = displayCloseAt(lines[j]);
       if (c !== -1) {
         // Don't swallow code or existing math sitting between the delimiters.
-        if (!isProtected(starts[i] + line.length, starts[j] + c + 2)) end = j;
+        if (!isProtected(open, starts[j] + c + 2)) end = j;
         break;
       }
     }
