@@ -137,6 +137,7 @@ var reservedAgentKeys = map[string]bool{
 	"attention":       true,
 	"attentionReason": true,
 	"attentionAt":     true,
+	"attentionCount":  true,
 	// Derived from lastTransferSkipsOpID (or a legacy content hash) on load.
 	// It is response/runtime state, not a second persisted source of truth.
 	"lastTransferSkipsGeneration": true,
@@ -259,6 +260,7 @@ var loadStripKeys = map[string]bool{
 	"attention":        true,
 	"attentionReason":  true,
 	"attentionAt":      true,
+	"attentionCount":   true,
 	// mission mirrors the Save-side strip above: a row written by a
 	// binary predating that guard must not rehydrate a transient
 	// Mission and re-trigger materialisation on an existing agent.

@@ -433,6 +433,22 @@ describe("Dashboard agent attention", () => {
     expect(await screen.findByText("Wants you")).toBeInTheDocument();
     expect(mocks.clearAttention).not.toHaveBeenCalled();
   });
+
+  it("shows stacked attention count when more than one page is pending", async () => {
+    mocks.agentList.mockResolvedValue([
+      agent({
+        id: "ag_multi",
+        name: "Multi",
+        attention: true,
+        attentionReason: "最新",
+        attentionAt: 1760000000000,
+        attentionCount: 3,
+      }),
+    ]);
+    renderDashboard();
+    expect(await screen.findByText("Wants you")).toBeInTheDocument();
+    expect(screen.getByLabelText("3 calls")).toHaveTextContent("3");
+  });
 });
 
 describe("Dashboard safety", () => {

@@ -1099,6 +1099,22 @@ const messages = {
     ja: "呼び出しを閉じられませんでした",
     en: "Could not dismiss the call",
   },
+  "chat.attentionCount": {
+    ja: "{count}件の呼び出し",
+    en: "{count} calls",
+  },
+  "chat.attentionDismissAll": {
+    ja: "すべて閉じる",
+    en: "Dismiss all",
+  },
+  "chat.attentionShowMore": {
+    ja: "他 {count} 件を表示",
+    en: "Show {count} more",
+  },
+  "chat.attentionCollapse": {
+    ja: "折りたたむ",
+    en: "Collapse",
+  },
   "skips.dismissFailed": {
     ja: "警告を閉じられませんでした",
     en: "Could not dismiss the warning",

@@ -829,7 +829,15 @@ export function Dashboard({ variant = "page" }: DashboardProps) {
                                 title={agent.attentionReason || t("dash.attention")}
                               >
                                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-copper" />
-                                {t("dash.attention")}
+                                <span>{t("dash.attention")}</span>
+                                {agent.attentionCount && agent.attentionCount > 1 && (
+                                  <span
+                                    className="rounded-full bg-copper/20 px-1 text-[9px] tabular-nums"
+                                    aria-label={t("chat.attentionCount", { count: agent.attentionCount })}
+                                  >
+                                    {agent.attentionCount}
+                                  </span>
+                                )}
                               </span>
                             )}
                             {errored && (

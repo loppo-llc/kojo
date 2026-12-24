@@ -236,17 +236,18 @@ type Manager struct {
 	OnQuestionRaised func(agentID string)
 
 	// attention tracks agent-raised, non-blocking "look at me" pages,
-	// keyed by agentID. Set by RaiseAttention (POST /attention), cleared
-	// by ClearAttention / ClearAttentionAt (the operator dismissing the
-	// toast in the agent's chat, or the agent retracting it). Folded into
-	// Agent.Attention* by List; GET /attention reads it directly.
-	// Guarded by busyMu, same as pendingQuestions.
-	attention map[string]attentionEntry
+	// keyed by agentID (stored oldest-to-newest, capped at
+	// attentionMaxItems). Appended by RaiseAttention (POST /attention),
+	// cleared by ClearAttention / ClearAttentionAt (the operator
+	// dismissing toast(s) in the agent's chat, or the agent retracting
+	// them). Folded into Agent.Attention* by List; GET /attention reads
+	// it directly. Guarded by busyMu, same as pendingQuestions.
+	attention map[string][]attentionEntry
 
 	// OnAttentionRaised is called once per RaiseAttention call — NOT on
 	// every List() poll — mirroring OnQuestionRaised. Wired by server.go
 	// to push an "agent_attention" web-push notification.
-	OnAttentionRaised func(agentID, reason string)
+	OnAttentionRaised func(agentID, reason string, at time.Time)
 
 	// chatWatchers tracks per-agent channels notified when a new chat starts.
 	chatWatchers   map[string]map[*chatWatcher]struct{}

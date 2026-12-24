@@ -196,9 +196,11 @@ export interface AgentInfo {
   // raise, rendered next to the highlight. Empty when the agent paged
   // without saying why.
   attentionReason?: string;
-  // attentionAt is the raise time in unix millis, for the relative
-  // timestamp next to the pill.
+  // attentionAt is the raise time in unix millis of the latest page, for
+  // the relative timestamp next to the pill.
   attentionAt?: number;
+  // attentionCount is the number of stacked outstanding pages.
+  attentionCount?: number;
 }
 
 // TURN_ERROR_PREFIX is the marker the server stamps onto the system
@@ -217,12 +219,21 @@ export function isTurnErrorPreview(m?: { role: string; content: string }): boole
   return !!m && m.role === "system" && m.content.startsWith(TURN_ERROR_PREFIX);
 }
 
-// AttentionState is the outstanding page of one agent. `at` (unix millis)
-// identifies it; `cleared` is only meaningful on DELETE.
+// AttentionItem is one stacked page raised by an agent. `at` (unix millis)
+// uniquely identifies it within the agent's stack.
+export interface AttentionItem {
+  reason?: string;
+  at: number;
+}
+
+// AttentionState is the outstanding page stack of one agent. `reason` and
+// `at` mirror the latest item for backwards compatibility; `items` carries
+// the full stack ordered newest first; `cleared` is only meaningful on DELETE.
 export interface AttentionState {
   attention: boolean;
   reason?: string;
   at?: number;
+  items?: AttentionItem[];
   cleared: boolean;
 }
 
@@ -883,10 +894,14 @@ export const agentApi = {
   getAttention: (agentId: string) =>
     get<AttentionState>(`/api/v1/agents/${agentId}/attention`),
 
-  // clearAttention dismisses the page raised at `at`. If a newer page
-  // replaced it, that one stays up and is returned.
-  clearAttention: (agentId: string, at: number) =>
-    del<AttentionState>(`/api/v1/agents/${agentId}/attention?at=${at}`),
+  // clearAttention dismisses the page raised at `at`, or all stacked pages
+  // when `at` is omitted. Remaining pages (if any) come back in the response.
+  clearAttention: (agentId: string, at?: number) =>
+    del<AttentionState>(
+      at === undefined
+        ? `/api/v1/agents/${agentId}/attention`
+        : `/api/v1/agents/${agentId}/attention?at=${at}`,
+    ),
 
   // Dismisses the latest transfer-loss notice. A later transfer that skips
   // files writes a fresh notice, so this is an acknowledgement rather than a

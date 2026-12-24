@@ -66,15 +66,15 @@ func TestRaiseAttentionIsPerAgent(t *testing.T) {
 }
 
 // TestRaiseAttentionRenotifies: every call is a deliberate, distinct page,
-// so the hook fires again even while the flag is already up (and the newer
-// reason wins).
+// so the hook fires again even while the flag is already up, and pages
+// stack newest-first.
 func TestRaiseAttentionRenotifies(t *testing.T) {
 	m := &Manager{}
 	fired := make(chan string, 4)
-	m.OnAttentionRaised = func(_, reason string) { fired <- reason }
+	m.OnAttentionRaised = func(_, reason string, _ time.Time) { fired <- reason }
 
-	m.RaiseAttention("a", "one")
-	m.RaiseAttention("a", "two")
+	_, at1 := m.RaiseAttention("a", "one")
+	_, at2 := m.RaiseAttention("a", "two")
 
 	// The hook runs in its own goroutine, so delivery order is not
 	// guaranteed — only that both pages fired.
@@ -92,6 +92,54 @@ func TestRaiseAttentionRenotifies(t *testing.T) {
 	}
 	if _, reason, _ := m.AttentionFor("a"); reason != "two" {
 		t.Fatalf("latest reason should win, got %q", reason)
+	}
+	items := m.AttentionsFor("a")
+	if len(items) != 2 || items[0].Reason != "two" || items[0].At != at2.UnixMilli() || items[1].Reason != "one" || items[1].At != at1.UnixMilli() {
+		t.Fatalf("stacked items = %+v, want [two, one]", items)
+	}
+}
+
+// TestAttentionStackDismissAndCap verifies per-item removal (leaving other
+// stacked items intact) and the per-agent cap dropping the oldest entries.
+func TestAttentionStackDismissAndCap(t *testing.T) {
+	m := &Manager{}
+	_, at1 := m.RaiseAttention("a", "first")
+	_, at2 := m.RaiseAttention("a", "second")
+	_, at3 := m.RaiseAttention("a", "third")
+
+	// Dismiss middle item: first and third must survive in newest-first order.
+	if !m.ClearAttentionAt("a", at2.UnixMilli()) {
+		t.Fatal("expected middle item to be cleared")
+	}
+	if m.ClearAttentionAt("a", at2.UnixMilli()) {
+		t.Fatal("re-clearing already-removed item should report false")
+	}
+	items := m.AttentionsFor("a")
+	if len(items) != 2 || items[0].At != at3.UnixMilli() || items[1].At != at1.UnixMilli() {
+		t.Fatalf("after middle dismiss: %+v", items)
+	}
+
+	// Dismissing the latest promotes the older remaining item to latest.
+	if !m.ClearAttentionAt("a", at3.UnixMilli()) {
+		t.Fatal("expected latest item to be cleared")
+	}
+	if raised, reason, at := m.AttentionFor("a"); !raised || reason != "first" || at.UnixMilli() != at1.UnixMilli() {
+		t.Fatalf("after latest dismiss: raised=%v reason=%q at=%v", raised, reason, at)
+	}
+
+	// Clear remaining and verify cap drops oldest entries beyond attentionMaxItems.
+	m.ClearAttention("a")
+	for i := 0; i < attentionMaxItems+5; i++ {
+		m.RaiseAttention("a", "msg-"+strings.Repeat("x", i))
+	}
+	items = m.AttentionsFor("a")
+	if len(items) != attentionMaxItems {
+		t.Fatalf("capped stack len = %d, want %d", len(items), attentionMaxItems)
+	}
+	wantNewest := "msg-" + strings.Repeat("x", attentionMaxItems+4)
+	wantOldest := "msg-" + strings.Repeat("x", 5)
+	if items[0].Reason != wantNewest || items[len(items)-1].Reason != wantOldest {
+		t.Fatalf("cap window = [%q .. %q], want [%q .. %q]", items[0].Reason, items[len(items)-1].Reason, wantNewest, wantOldest)
 	}
 }
 
@@ -121,20 +169,21 @@ func TestTruncateAttentionReason(t *testing.T) {
 }
 
 // TestApplyAttentionPopulatesListFields — Manager.List runs applyAttention
-// on a copy; the dashboard reads these three fields to render the pill.
+// on a copy; the dashboard reads these fields to render the pill and count.
 func TestApplyAttentionPopulatesListFields(t *testing.T) {
 	m := &Manager{}
-	m.RaiseAttention("a", "見て")
+	m.RaiseAttention("a", "見て1")
+	m.RaiseAttention("a", "見て2")
 
 	a := &Agent{ID: "a"}
 	m.applyAttention(a)
-	if !a.Attention || a.AttentionReason != "見て" || a.AttentionAt == 0 {
+	if !a.Attention || a.AttentionReason != "見て2" || a.AttentionAt == 0 || a.AttentionCount != 2 {
 		t.Fatalf("applyAttention = %+v", *a)
 	}
 
-	idle := &Agent{ID: "b", Attention: true, AttentionReason: "stale", AttentionAt: 1}
+	idle := &Agent{ID: "b", Attention: true, AttentionReason: "stale", AttentionAt: 1, AttentionCount: 3}
 	m.applyAttention(idle)
-	if idle.Attention || idle.AttentionReason != "" || idle.AttentionAt != 0 {
+	if idle.Attention || idle.AttentionReason != "" || idle.AttentionAt != 0 || idle.AttentionCount != 0 {
 		t.Fatalf("applyAttention left stale state on an unpaged agent: %+v", *idle)
 	}
 }
@@ -173,16 +222,17 @@ func TestListSurfacesAttention(t *testing.T) {
 // reservedAgentKeys or loadStripKeys a page would be written into
 // settings_json and resurrect on every restart.
 func TestAttentionNeverPersists(t *testing.T) {
-	a := &Agent{ID: "ag", Name: "n", Attention: true, AttentionReason: "見て", AttentionAt: 12345}
+	a := &Agent{ID: "ag", Name: "n", Attention: true, AttentionReason: "見て", AttentionAt: 12345, AttentionCount: 2}
 	got, err := agentToSettings(a, map[string]any{
 		"attention":       true,
 		"attentionReason": "stale page from a previous run",
 		"attentionAt":     999,
+		"attentionCount":  2,
 	})
 	if err != nil {
 		t.Fatalf("agentToSettings: %v", err)
 	}
-	for _, k := range []string{"attention", "attentionReason", "attentionAt"} {
+	for _, k := range []string{"attention", "attentionReason", "attentionAt", "attentionCount"} {
 		if v, present := got[k]; present {
 			t.Errorf("%s leaked into settings_json: %v", k, v)
 		}
@@ -198,12 +248,13 @@ func TestAttentionNeverPersists(t *testing.T) {
 			"attention":       true,
 			"AttentionReason": "stale",
 			"attentionAt":     999,
+			"attentionCount":  4,
 			"silentStart":     "22:00", // legitimate neighbour must survive
 		},
 	}, out); err != nil {
 		t.Fatalf("settingsToAgent: %v", err)
 	}
-	if out.Attention || out.AttentionReason != "" || out.AttentionAt != 0 {
+	if out.Attention || out.AttentionReason != "" || out.AttentionAt != 0 || out.AttentionCount != 0 {
 		t.Errorf("stale page survived load: %+v", *out)
 	}
 	if out.SilentStart != "22:00" {

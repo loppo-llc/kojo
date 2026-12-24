@@ -653,21 +653,26 @@ type Agent struct {
 	// POST /agents/{id}/attention when it wants the operator to look at
 	// this agent — the non-blocking counterpart to AwaitingAnswer: the
 	// turn does NOT wait for a human, it just highlights the row in the
-	// dashboard. Cleared when the operator dismisses the toast in the
-	// agent's chat, or by the agent itself (both via DELETE). Never persisted — stripped from
-	// settings_json on Save and Load like Busy / AwaitingAnswer.
+	// dashboard. Multiple raises stack until the operator dismisses them
+	// in the agent's chat, or the agent retracts them (both via DELETE).
+	// Never persisted — stripped from settings_json on Save and Load like
+	// Busy / AwaitingAnswer.
 	Attention bool `json:"attention,omitempty"`
 
 	// AttentionReason is the optional one-line note supplied with the
-	// raise, shown next to the highlight and in the chat toast, so the
-	// operator knows what the agent wants. Runtime-only, same lifecycle
-	// as Attention.
+	// latest raise, shown next to the highlight and in the chat toast, so
+	// the operator knows what the agent wants. Runtime-only, same
+	// lifecycle as Attention.
 	AttentionReason string `json:"attentionReason,omitempty"`
 
-	// AttentionAt is the unix-millis timestamp of the raise, so the UI
-	// can render "3分前" next to the pill. Runtime-only, same lifecycle
-	// as Attention.
+	// AttentionAt is the unix-millis timestamp of the latest raise, so
+	// the UI can render "3分前" next to the pill. Runtime-only, same
+	// lifecycle as Attention.
 	AttentionAt int64 `json:"attentionAt,omitempty"`
+
+	// AttentionCount is the number of stacked outstanding pages for this
+	// agent. Runtime-only, same lifecycle as Attention.
+	AttentionCount int `json:"attentionCount,omitempty"`
 }
 
 // ShouldNotifyDuringSilent returns whether the agent should receive DM

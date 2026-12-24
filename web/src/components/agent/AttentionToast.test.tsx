@@ -10,6 +10,10 @@ vi.mock("../../lib/agentApi", () => ({
 }));
 
 const page = (reason: string, at: number) => ({ attention: true, reason, at, cleared: false });
+const stack = (items: Array<{ reason: string; at: number }>) =>
+  items.length === 0
+    ? { attention: false, cleared: true }
+    : { attention: true, reason: items[0].reason, at: items[0].at, items, cleared: false };
 const none = { attention: false, cleared: true };
 const flush = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 const dismiss = () => fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -83,5 +87,64 @@ describe("AttentionToast", () => {
     await flush();
     expect(screen.getByText("look here")).toBeInTheDocument();
     expect(screen.getByText("Could not dismiss the call")).toBeInTheDocument();
+  });
+
+  it("stacks multiple pages newest-first and dismisses one without losing others", async () => {
+    mocks.get.mockResolvedValue(
+      stack([
+        { reason: "second", at: 2000 },
+        { reason: "first", at: 1000 },
+      ]),
+    );
+    mocks.clear.mockResolvedValue(stack([{ reason: "second", at: 2000 }]));
+
+    render(<AttentionToast agentId="ag_a" />);
+    await flush();
+
+    expect(screen.getByText("2 calls")).toBeInTheDocument();
+    const statuses = screen.getAllByRole("status");
+    expect(statuses).toHaveLength(2);
+    expect(statuses[0]).toHaveTextContent("second");
+    expect(statuses[1]).toHaveTextContent("first");
+
+    const dismissButtons = screen.getAllByRole("button", { name: "Dismiss" });
+    fireEvent.click(dismissButtons[1]);
+    await flush();
+
+    expect(mocks.clear).toHaveBeenCalledExactlyOnceWith("ag_a", 1000);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByText("second")).toBeInTheDocument();
+    expect(screen.queryByText("first")).not.toBeInTheDocument();
+    expect(screen.queryByText("2 calls")).not.toBeInTheDocument();
+  });
+
+  it("supports collapsing, expanding, and dismissing all stacked pages", async () => {
+    mocks.get.mockResolvedValue(
+      stack([
+        { reason: "third", at: 3000 },
+        { reason: "second", at: 2000 },
+        { reason: "first", at: 1000 },
+      ]),
+    );
+    mocks.clear.mockResolvedValue(none);
+
+    render(<AttentionToast agentId="ag_a" />);
+    await flush();
+
+    expect(screen.getAllByRole("status")).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByText("third")).toBeInTheDocument();
+    expect(screen.queryByText("second")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
+    expect(screen.getAllByRole("status")).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss all" }));
+    await flush();
+
+    expect(mocks.clear).toHaveBeenCalledExactlyOnceWith("ag_a");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 });

@@ -637,7 +637,7 @@ func buildSystemPrompt(a *Agent, logger *slog.Logger, apiBase string, groups []*
 	if hasTools && apiBase != "" && !a.InjectionDisabled(InjectionCallUser) {
 		sb.WriteString("\n## Calling the user\n\n")
 		sb.WriteString(fmt.Sprintf("When you want the operator's eyes on this agent but do NOT need to wait for them, page them:\n\n```bash\ncurl %s -X POST %s/api/v1/agents/%s/attention -H 'Content-Type: application/json' -d '{\"reason\":\"<one line, why>\"}'\n```\n\n", curlFlagsForAPI(apiBase), apiBase, a.ID))
-		sb.WriteString("This highlights your row in the dashboard and sends a push notification; it does not block or pause you — keep working after the call. The flag stays up until the operator dismisses it in your chat; never poll for a reply. Use AskUserQuestion instead when you genuinely cannot proceed without an answer. `DELETE` the same URL to retract a page you no longer need.\n")
+		sb.WriteString("This highlights your row in the dashboard and sends a push notification; it does not block or pause you — keep working after the call. Calls stack until the operator dismisses them in your chat; never poll for a reply. Use AskUserQuestion instead when you genuinely cannot proceed without an answer. `DELETE` the same URL (or `?at=<ms>` for one entry) to retract.\n")
 	}
 
 	// Memory paths.

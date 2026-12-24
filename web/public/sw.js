@@ -37,7 +37,9 @@ self.addEventListener("push", (event) => {
   } else if (data.type === "agent_attention") {
     title = `呼び出し: ${data.name || "Agent"}`;
     body = data.reason || "エージェントがあなたを呼んでいます";
-    tag = `kojo-agent-${data.agentId}`;
+    tag = data.at
+      ? `kojo-attention-${data.agentId}-${data.at}`
+      : `kojo-attention-${data.agentId}`;
     navData = { agentId: data.agentId };
     renotify = true;
   }

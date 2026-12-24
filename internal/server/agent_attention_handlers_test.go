@@ -243,9 +243,9 @@ func TestAttention_LongReasonTruncated(t *testing.T) {
 	}
 }
 
-// TestAttention_DismissKeepsNewerPage — dismissing the page shown in the
-// toast must not swallow one raised after it; the newer one is returned.
-func TestAttention_DismissKeepsNewerPage(t *testing.T) {
+// TestAttention_StackAndPerItemDismiss — multiple raises stack newest-first,
+// dismissing one by ?at= removes only that entry, and bare DELETE clears all.
+func TestAttention_StackAndPerItemDismiss(t *testing.T) {
 	srv, _, _, ag := newAttentionTestServer(t)
 	owner := auth.Principal{Role: auth.RoleOwner}
 	call := func(h http.HandlerFunc, method, query string) *httptest.ResponseRecorder {
@@ -259,22 +259,41 @@ func TestAttention_DismissKeepsNewerPage(t *testing.T) {
 		return decodeAttention(t, call(srv.handleClearAgentAttention, http.MethodDelete, "?at="+strconv.FormatInt(at, 10)))
 	}
 
-	if got := decodeAttention(t, call(srv.handleGetAgentAttention, http.MethodGet, "")); got.Attention {
+	if got := decodeAttention(t, call(srv.handleGetAgentAttention, http.MethodGet, "")); got.Attention || len(got.Items) != 0 {
 		t.Fatalf("get before raise = %+v", got)
 	}
 	first := decodeAttention(t, postAttention(t, srv, ag.ID, `{"reason":"first"}`, owner))
 	second := decodeAttention(t, postAttention(t, srv, ag.ID, `{"reason":"second"}`, owner))
-	if second.At <= first.At {
-		t.Fatalf("re-raise reused the timestamp: %d then %d", first.At, second.At)
+	third := decodeAttention(t, postAttention(t, srv, ag.ID, `{"reason":"third"}`, owner))
+	if second.At <= first.At || third.At <= second.At {
+		t.Fatalf("re-raise reused timestamp: %d, %d, %d", first.At, second.At, third.At)
 	}
-	if got := dismiss(first.At); got.Cleared || !got.Attention || got.Reason != "second" || got.At != second.At {
-		t.Fatalf("stale dismiss = %+v", got)
+	if len(third.Items) != 3 || third.Items[0].Reason != "third" || third.Items[1].Reason != "second" || third.Items[2].Reason != "first" {
+		t.Fatalf("post items = %+v, want [third, second, first]", third.Items)
 	}
-	if got := decodeAttention(t, call(srv.handleGetAgentAttention, http.MethodGet, "")); !got.Attention || got.At != second.At {
-		t.Fatalf("get after stale dismiss = %+v", got)
+
+	// Dismissing the oldest entry clears only that one; newer entries survive.
+	got := dismiss(first.At)
+	if !got.Cleared || !got.Attention || got.Reason != "third" || got.At != third.At || len(got.Items) != 2 {
+		t.Fatalf("dismiss first = %+v", got)
 	}
-	if got := dismiss(second.At); !got.Cleared || got.Attention {
-		t.Fatalf("dismiss = %+v", got)
+	// Re-dismissing the same timestamp is a no-op and leaves the stack intact.
+	if got = dismiss(first.At); got.Cleared || !got.Attention || len(got.Items) != 2 {
+		t.Fatalf("repeat dismiss first = %+v", got)
+	}
+	if got = decodeAttention(t, call(srv.handleGetAgentAttention, http.MethodGet, "")); !got.Attention || len(got.Items) != 2 || got.Items[0].At != third.At || got.Items[1].At != second.At {
+		t.Fatalf("get after dismiss first = %+v", got)
+	}
+
+	// Dismissing the newest entry promotes the next remaining entry.
+	got = dismiss(third.At)
+	if !got.Cleared || !got.Attention || got.Reason != "second" || got.At != second.At || len(got.Items) != 1 {
+		t.Fatalf("dismiss third = %+v", got)
+	}
+	// Bare DELETE clears everything remaining.
+	got = decodeAttention(t, call(srv.handleClearAgentAttention, http.MethodDelete, ""))
+	if !got.Cleared || got.Attention || len(got.Items) != 0 {
+		t.Fatalf("clear all = %+v", got)
 	}
 	if rr := call(srv.handleClearAgentAttention, http.MethodDelete, "?at=x"); rr.Code != http.StatusBadRequest {
 		t.Fatalf("bad at: status = %d", rr.Code)

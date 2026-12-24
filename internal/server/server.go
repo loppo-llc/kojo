@@ -701,7 +701,7 @@ func New(cfg Config) *Server {
 	// is NOT blocked — this is "come look when you can". Same PeerOnly
 	// guard as the hooks above.
 	if s.notify != nil && s.agents != nil && !cfg.PeerOnly {
-		s.agents.OnAttentionRaised = func(agentID, reason string) {
+		s.agents.OnAttentionRaised = func(agentID, reason string, at time.Time) {
 			name := agentID
 			if ag, ok := s.agents.Get(agentID); ok {
 				name = ag.Name
@@ -711,6 +711,7 @@ func New(cfg Config) *Server {
 				"agentId": agentID,
 				"name":    truncateUTF8(name, 80),
 				"reason":  truncateUTF8(reason, 200),
+				"at":      at.UnixMilli(),
 			})
 			s.notify.Send(payload)
 		}
