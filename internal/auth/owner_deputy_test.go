@@ -192,3 +192,64 @@ func TestModelSwitchRoute_SelfOnly(t *testing.T) {
 		t.Error("DELETE allowed")
 	}
 }
+
+func TestThreadSpawnRoute_SelfPostOnly(t *testing.T) {
+	const self = "/api/v1/agents/ag_x/thread-spawn"
+	const other = "/api/v1/agents/ag_y/thread-spawn"
+	if !AllowNonOwner(plainP, http.MethodPost, self) {
+		t.Error("agent denied its own thread spawn")
+	}
+	if !AllowNonOwner(deputyP, http.MethodPost, self) {
+		t.Error("deputy denied its own thread spawn")
+	}
+	for _, p := range []Principal{plainP, deputyP} {
+		if AllowNonOwner(p, http.MethodPost, other) {
+			t.Errorf("%+v reached another agent's thread spawn", p)
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodDelete, http.MethodPut} {
+		if AllowNonOwner(plainP, method, self) {
+			t.Errorf("%s allowed", method)
+		}
+	}
+}
+
+// Hatch endpoints create agents (or spend provider quota for one being
+// created): the Owner's deputies reach them, plain / privileged agents and
+// peers do not, and none of the names is mistaken for an agent ID.
+func TestAllowNonOwner_HatchRoutes(t *testing.T) {
+	privP := Principal{Role: RolePrivAgent, AgentID: "ag_p"}
+	peerP := Principal{Role: RolePeer, PeerID: "dev1"}
+	for _, path := range []string{"/api/v1/agents/hatch", "/api/v1/agents/hatch-preview", "/api/v1/agents/hatch-sprite"} {
+		if !AllowNonOwner(deputyP, http.MethodPost, path) {
+			t.Errorf("deputy denied %s", path)
+		}
+		for _, p := range []Principal{plainP, privP, peerP} {
+			if AllowNonOwner(p, http.MethodPost, path) {
+				t.Errorf("%+v admitted to %s", p, path)
+			}
+		}
+		if _, _, ok := SplitAgentIDPath(path); ok {
+			t.Errorf("%s parsed as an agent-ID path", path)
+		}
+	}
+}
+
+// Per-agent sprite regeneration: the Owner's deputy may run it on any agent
+// (itself included); the agent itself, a privileged agent, or a guest may
+// not. Peers pass the broad per-agent proxy prefix here and are refused by
+// the handler (see handleAgentHatchSprite).
+func TestAllowNonOwner_AgentHatchSprite(t *testing.T) {
+	privP := Principal{Role: RolePrivAgent, AgentID: "ag_p"}
+	for _, target := range []string{"ag_x", "ag_other"} {
+		path := "/api/v1/agents/" + target + "/hatch-sprite"
+		if !AllowNonOwner(deputyP, http.MethodPost, path) {
+			t.Errorf("deputy denied %s", path)
+		}
+		for _, p := range []Principal{plainP, privP, {Role: RoleAgent, AgentID: target}, {Role: RoleGuest}} {
+			if AllowNonOwner(p, http.MethodPost, path) {
+				t.Errorf("%+v admitted to %s", p, path)
+			}
+		}
+	}
+}

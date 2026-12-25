@@ -63,13 +63,15 @@ export function GoalControls({ agentId, sessionKey = "", enabled, onToggle, runn
   }, [agentId, sessionKey, running, t]);
   useEffect(() => {
     if (!open) return;
-    const onPointer = (e: MouseEvent) => {
+    // pointerdown (not mousedown): iOS WebKit does not synthesize mouse
+    // events for every tap, and blur no longer closes on a null target.
+    const onPointer = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("pointerdown", onPointer);
     // Land keyboard focus inside the popover so Tab/Escape work from it.
     dialogRef.current?.focus();
-    return () => document.removeEventListener("mousedown", onPointer);
+    return () => document.removeEventListener("pointerdown", onPointer);
   }, [open]);
   const goal = binding?.state;
   const unfinished = !!goal && goal.status !== "complete";
@@ -82,8 +84,12 @@ export function GoalControls({ agentId, sessionKey = "", enabled, onToggle, runn
     if (e.key === "Escape") { e.preventDefault(); setOpen(false); triggerRef.current?.focus(); }
   };
   // Tab (or a click) that moves focus outside the wrapper collapses the popover.
+  // A null relatedTarget is ignored: WebKit does not focus buttons on tap, so
+  // tapping a popover action blurs to <body> before its click fires. Outside
+  // taps are covered by the document pointerdown listener.
   const onBlur = (e: React.FocusEvent) => {
-    if (open && !wrapRef.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
+    const next = e.relatedTarget as Node | null;
+    if (open && next && !wrapRef.current?.contains(next)) setOpen(false);
   };
   const actionClass = "rounded-[8px] border border-hairline px-2 py-1 text-ink-dim transition-colors hover:border-copper/50 hover:text-ink";
   return <div ref={wrapRef} className="relative shrink-0" onKeyDown={onKeyDown} onBlur={onBlur}>

@@ -25,6 +25,8 @@ import { EffortPicker } from "./fields/EffortPicker";
 import { StatusField } from "./fields/StatusField";
 import { WorkDirInput } from "./fields/WorkDirInput";
 import { useAvatarImageProviders } from "./useAvatarImageProviders";
+import { AgentSpriteRegen } from "./AgentSpriteRegen";
+import { AvatarGenerateButton } from "./AvatarGenerateButton";
 import {
   buildAgentSavePayload,
   defaultCodexApps,
@@ -248,6 +250,10 @@ export function AgentSettings() {
   const [generatingAvatar, setGeneratingAvatar] = useState(false);
   const [avatarPrompt, setAvatarPrompt] = useState("");
   const [avatarWarning, setAvatarWarning] = useState("");
+  const [generatingSprite, setGeneratingSprite] = useState(false);
+  // The pixel-art sprite panel is auxiliary: hidden until picked from the
+  // Generate menu, and closed again whenever the route switches agents.
+  const [spriteOpen, setSpriteOpen] = useState(false);
   const avatarProviders = useAvatarImageProviders();
   const [personaPrompt, setPersonaPrompt] = useState("");
   const [generatingPersona, setGeneratingPersona] = useState(false);
@@ -420,6 +426,7 @@ export function AgentSettings() {
     setCustomAPIKeyStatusKnown(false);
     setCustomNoAuth(false);
     setCustomAPIKeySaving(false);
+    setSpriteOpen(false);
     // Run agent + workspace-file fetches in parallel via allSettled so a
     // 404 on one endpoint (e.g. /user-context against a server that
     // hasn't been rebuilt) doesn't blank out the rest of the form. The
@@ -1442,26 +1449,23 @@ export function AgentSettings() {
           <div className="mb-4 flex items-center gap-4">
             <AgentAvatar agentId={agent.id} name={agent.name} size="xl" cacheBust={avatarToken} />
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => fileRef.current?.click()} disabled={generatingAvatar}>
+              <Button onClick={() => fileRef.current?.click()} disabled={generatingAvatar || generatingSprite}>
                 {t("settings.changeAvatar")}
               </Button>
-              <Button
-                onClick={handleGenerateAvatar}
-                disabled={
+              <AvatarGenerateButton
+                onGenerate={handleGenerateAvatar}
+                onSprite={() => setSpriteOpen(true)}
+                generating={generatingAvatar}
+                generateDisabled={
                   generatingAvatar ||
+                  generatingSprite ||
                   !persona.trim() ||
                   !name.trim() ||
                   !avatarProviders.loaded ||
                   avatarProviders.available.length === 0
                 }
-                className="flex items-center gap-1.5"
-              >
-                {generatingAvatar ? (
-                  <><span className="animate-spin">↻</span> {t("settings.generating")}</>
-                ) : (
-                  <>✨ {t("settings.generate")}</>
-                )}
-              </Button>
+                menuDisabled={generatingAvatar || generatingSprite}
+              />
               <input
                 ref={fileRef}
                 type="file"
@@ -1473,6 +1477,26 @@ export function AgentSettings() {
           </div>
 
           <div className="mb-4 space-y-3">
+            {spriteOpen && (
+              <AgentSpriteRegen
+                key={agent.id}
+                agentId={agent.id}
+                disabled={generatingAvatar}
+                unavailable={!avatarProviders.loaded || avatarProviders.available.length === 0}
+                remote={!!agent.holderPeer}
+                provider={avatarProviders.providerForRequest}
+                onBusyChange={setGeneratingSprite}
+                onApplied={() => {
+                  setAvatarToken(Date.now());
+                  setAgent((a) => (a ? { ...a, hasAvatar: true } : a));
+                  setAvatarWarning("");
+                  // Adopted: the new avatar shows above; fold the panel away.
+                  setSpriteOpen(false);
+                }}
+                onError={setError}
+                onClose={() => setSpriteOpen(false)}
+              />
+            )}
             <Field label={t("create.avatarPromptLabel")} help={t("create.avatarPromptHelp")}>
               <Textarea
                 value={avatarPrompt}

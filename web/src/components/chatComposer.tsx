@@ -174,6 +174,36 @@ export function AttachButton({
   );
 }
 
+/**
+ * Full-pane overlay shown while OS files are dragged over a chat. It never
+ * takes pointer events, so the pane's own dragenter/dragleave bookkeeping
+ * keeps working underneath. `disabled` mirrors the AttachButton.
+ */
+export function DropOverlay({ active, disabled }: { active: boolean; disabled?: boolean }) {
+  const t = useT();
+  if (!active) return null;
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-app/80 p-6 backdrop-blur-sm"
+      aria-hidden="true"
+      data-testid="drop-overlay"
+    >
+      <div
+        className={
+          "flex w-full max-w-[520px] flex-col items-center gap-3 rounded-2xl border-2 border-dashed px-6 py-10 text-sm " +
+          (disabled ? "border-hairline text-ink-faint" : "border-copper/70 bg-copper/5 text-copper")
+        }
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-8 w-8">
+          <path d="M9.25 13.25a.75.75 0 001.5 0V4.636l2.955 3.129a.75.75 0 001.09-1.03l-4.25-4.5a.75.75 0 00-1.09 0l-4.25 4.5a.75.75 0 101.09 1.03L9.25 4.636v8.614z" />
+          <path d="M3.5 12.75a.75.75 0 00-1.5 0v2.5A2.75 2.75 0 004.75 18h10.5A2.75 2.75 0 0018 15.25v-2.5a.75.75 0 00-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5z" />
+        </svg>
+        <span>{disabled ? t("composer.attachUnavailable") : t("composer.dropToAttach")}</span>
+      </div>
+    </div>
+  );
+}
+
 /** The shared 20px spinner glyph. */
 function Spinner() {
   return (

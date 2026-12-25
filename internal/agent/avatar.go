@@ -459,20 +459,24 @@ func GenerateAvatarWithAI(
 		return "", "", err
 	}
 	imagePrompt := buildAvatarPrompt(name, persona, prompt)
+	path, err := generateImageWithProvider(ctx, provider, apiKey, imagePrompt, logger)
+	return path, provider, err
+}
 
+// generateImageWithProvider sends a fully built image prompt to the resolved
+// provider and returns the temp file path of the generated image.
+func generateImageWithProvider(ctx context.Context, provider AvatarProvider, apiKey, imagePrompt string, logger *slog.Logger) (string, error) {
 	switch provider {
 	case AvatarProviderOpenAI:
-		path, err := generateAvatarWithOpenAI(ctx, apiKey, imagePrompt, http.DefaultClient, openAIImagesEndpoint, logger)
-		return path, provider, err
+		return generateAvatarWithOpenAI(ctx, apiKey, imagePrompt, http.DefaultClient, openAIImagesEndpoint, logger)
 	case AvatarProviderGemini:
 		model := geminiImageModel
 		if m := strings.TrimSpace(os.Getenv("KOJO_GEMINI_IMAGE_MODEL")); m != "" {
 			model = m
 		}
-		path, err := generateAvatarWithGemini(ctx, apiKey, model, imagePrompt, http.DefaultClient, geminiImagesEndpoint, logger)
-		return path, provider, err
+		return generateAvatarWithGemini(ctx, apiKey, model, imagePrompt, http.DefaultClient, geminiImagesEndpoint, logger)
 	default:
-		return "", "", fmt.Errorf("unsupported avatar provider %q", provider)
+		return "", fmt.Errorf("unsupported avatar provider %q", provider)
 	}
 }
 

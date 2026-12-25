@@ -9,6 +9,7 @@ import { useEnterSends } from "../../lib/preferences";
 import { useAgentWebSocket } from "../../hooks/useAgentWebSocket";
 import { useTTSAutoToggle, useTTSPlayer } from "../../hooks/useTTS";
 import { useFileUpload } from "../../hooks/useFileUpload";
+import { useComposerAttachInput } from "../../hooks/useComposerAttachInput";
 import { useDraftInput } from "../../hooks/useDraftInput";
 import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import { useChatScroll } from "../../hooks/useChatScroll";
@@ -20,6 +21,7 @@ import {
   PendingAttachments,
   LoadMoreButton,
   AttachButton,
+  DropOverlay,
   MicButton,
   SendButton,
   StopButton,
@@ -98,6 +100,7 @@ export function AgentChat() {
     setUploadError,
     fileInputRef,
     handleFileSelect,
+    addFiles,
     removePendingFile,
   } = useFileUpload(agent?.holderPeer, id);
   const { textareaRef, resize: handleTextareaInput } = useAutoGrowTextarea(input);
@@ -213,6 +216,13 @@ export function AgentChat() {
   // the holder lands. Stops when the agent has no holder (local)
   // or the page unmounts.
   const holderOffline = !!agent?.holderPeer && agent.holderPeerStatus !== "online";
+  // Drag & drop / paste attach follow the AttachButton: no attachments on
+  // a steer (streaming) or while the holder peer is offline.
+  const attachInput = useComposerAttachInput({
+    addFiles,
+    disabled: streaming || holderOffline,
+    onError: setUploadError,
+  });
   // Key the seen status by holderPeer so a holder rotation (peerA →
   // peerB) doesn't silently reuse peerA's last-seen status as the
   // "prev" for peerB. Holder change with both endpoints already
@@ -911,7 +921,8 @@ export function AgentChat() {
   if (!agent) return null;
 
   return (
-    <div className="flex flex-col h-full bg-app text-ink">
+    <div className="relative flex flex-col h-full bg-app text-ink" {...attachInput.dropZoneProps}>
+      <DropOverlay active={attachInput.dragActive} disabled={streaming || holderOffline} />
       {/* Header */}
       <header className="sticky top-0 z-40 flex h-[52px] shrink-0 items-center gap-2 border-b border-hairline bg-app/85 px-2 backdrop-blur sm:px-3">
         <button
@@ -1454,6 +1465,7 @@ export function AgentChat() {
               onChange={(e) => setInput(e.target.value)}
               onInput={handleTextareaInput}
               onKeyDown={handleKeyDown}
+              onPaste={attachInput.onPaste}
               placeholder={
                 streaming
                   ? t("chat.steerPlaceholder", { key: enterSends ? "Enter" : "Ctrl+Enter" })

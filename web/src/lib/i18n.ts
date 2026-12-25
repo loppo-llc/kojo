@@ -270,6 +270,15 @@ const messages = {
   "composer.olderMessages": { ja: "過去のメッセージ", en: "older messages" },
   "composer.attachFiles": { ja: "ファイルを添付", en: "Attach files" },
   "composer.uploading": { ja: "アップロード中…", en: "Uploading…" },
+  "composer.dropToAttach": { ja: "ドロップしてファイルを添付", en: "Drop files to attach" },
+  "composer.attachUnavailable": {
+    ja: "いまはファイルを添付できません",
+    en: "Files can't be attached right now",
+  },
+  "composer.foldersNotSupported": {
+    ja: "フォルダは添付できません: {names}",
+    en: "Folders can't be attached: {names}",
+  },
   "composer.voiceInput": { ja: "音声入力", en: "Voice input" },
   "composer.stopVoice": { ja: "音声入力を停止", en: "Stop voice input" },
   "composer.send": { ja: "送信", en: "Send" },
@@ -601,6 +610,30 @@ const messages = {
   "settings.avatarKeptWarning": {
     ja: "AI画像生成に失敗したため現在のアバターを維持: {error}",
     en: "The current avatar was kept because AI image generation failed: {error}",
+  },
+  "settings.generateMore": { ja: "その他の生成方法", en: "More generation options" },
+  "settings.spriteTitle": { ja: "ドット絵で生成 (モンスター風)", en: "Pixel-art sprite (monster style)" },
+  "settings.spriteClose": { ja: "閉じる (未採用のプレビューは破棄)", en: "Close (discards an unadopted preview)" },
+  "settings.spriteMotifLabel": { ja: "モチーフ (任意)", en: "Motif (optional)" },
+  "settings.spriteMotifPlaceholder": {
+    ja: "空ならペルソナから決める (例: 結晶格子の中のフォノン)",
+    en: "Blank = derive from the persona (e.g. a phonon in a crystal lattice)",
+  },
+  "settings.spriteMotifHelp": {
+    ja: "保存済みの persona.md から生き物・物体のモチーフを決め、白背景の粗いドット絵を描く。決まったモチーフはここに入り、描き直しでも同じモチーフを使う。変えたいときは書き換えるか空にする。",
+    en: "Derives a creature/object motif from the saved persona.md and draws a coarse pixel sprite on white. The chosen motif fills this field and is reused on redraw; edit or clear it to change.",
+  },
+  "settings.spriteGenerate": { ja: "ドット絵で生成", en: "Draw sprite" },
+  "settings.spriteRegenerate": { ja: "描き直す", en: "Redraw" },
+  "settings.spriteGenerating": { ja: "生成中… (数分かかることがある)", en: "Drawing… (may take a few minutes)" },
+  "settings.spriteApply": { ja: "これを採用", en: "Use this" },
+  "settings.spriteApplying": { ja: "保存中...", en: "Saving..." },
+  "settings.spriteDiscard": { ja: "破棄", en: "Discard" },
+  "settings.spritePreviewAlt": { ja: "ドット絵のプレビュー", en: "Sprite preview" },
+  "settings.spriteNoPreview": { ja: "プレビューが返ってこなかった", en: "No preview was returned" },
+  "settings.spriteRemote": {
+    ja: "別のデバイスにいるエージェントには使えない",
+    en: "Not available while the agent is on another device",
   },
   "settings.name": { ja: "名前", en: "Name" },
   "settings.personaPromptPlaceholder": {
@@ -1502,6 +1535,44 @@ const messages = {
   "create.createAgent": { ja: "エージェントを作成", en: "Create agent" },
   "create.tabTask": { ja: "タスクから作る", en: "From a task" },
   "create.tabPersona": { ja: "人格から作る", en: "From a persona" },
+  "create.tabHatch": { ja: "モンスターとして孵化", en: "Hatch a monster" },
+  "create.hatchRoleLabel": { ja: "役割", en: "Role" },
+  "create.hatchRolePlaceholder": {
+    ja: "このエージェントの役割。例: kojo の PR を見張って、レビューの抜けや CI の失敗を拾う",
+    en: "What this agent is for. e.g. Watch kojo PRs and catch missed reviews or CI failures",
+  },
+  "create.hatchRoleHelp": {
+    ja: "役割から生物や物体のモチーフを考え、名前・由来・本質・在り方・気質・口調とドット絵のサムネイルを生成する。役割は MEMORY.md に誕生記録と一緒に残る",
+    en: "A creature/object motif is derived from the role, then the name, origin, essence, stance, temperament, tone and a pixel-art sprite are generated. The role is kept in MEMORY.md with a birth record",
+  },
+  "create.hatchHintPlaceholder": {
+    ja: "追加の要望 (任意)。例: 静かな性格、モチーフは海の生き物",
+    en: "Extra wishes (optional). e.g. quiet, sea-creature motif",
+  },
+  "create.hatchNamePlaceholder": { ja: "おまかせ (〇〇モン)", en: "Leave blank to auto-name" },
+  "create.hatchPreview": { ja: "孵化プレビュー", en: "Preview hatch" },
+  "create.hatchPreviewAgain": { ja: "生成し直す", en: "Regenerate" },
+  "create.hatching": { ja: "孵化中… (画像込みで数分かかることがある)", en: "Hatching… (may take a few minutes with the sprite)" },
+  "create.hatchPersonaLabel": { ja: "生成されたプロフィール (編集可)", en: "Generated profile (editable)" },
+  "create.hatchPersonaHelp": {
+    ja: "名前を変えたら、見出しと名前の由来も合わせて直しておくと本人が混乱しない",
+    en: "If you rename it, update the heading and name origin too",
+  },
+  "create.hatchMotif": { ja: "モチーフ: {motif}", en: "Motif: {motif}" },
+  "create.hatchRoleRequired": { ja: "役割を入力して", en: "Enter a role first" },
+  "create.hatchDirectHelp": {
+    ja: "プレビューせずに作成すると、その場で全部生成してから作成する",
+    en: "Creating without a preview generates everything on the spot",
+  },
+  "create.hatchCreate": { ja: "孵化させる", en: "Hatch" },
+  "create.hatchDraftStale": {
+    ja: "プレビュー後に役割かヒントが変わった。もう一度プレビューするか、元に戻して。",
+    en: "The role or hint changed after the preview. Preview again or revert the change.",
+  },
+  "create.hatchWarnings": {
+    ja: "孵化はしたけど、サムネイルで問題があった (設定画面から作り直せる):\n{warnings}",
+    en: "Hatched, but the thumbnail had a problem (you can redo it from settings):\n{warnings}",
+  },
   "create.taskLabel": { ja: "タスク", en: "Task" },
   "create.taskPlaceholder": {
     ja: "このエージェントに任せたいタスクを書く。例: 毎朝 CI の結果を確認して、落ちていたら原因を調べて報告する",

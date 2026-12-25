@@ -114,6 +114,8 @@ type Server struct {
 	extensionChats extensionChatSessions
 	// extensionEvents holds the connected ext-chat/events streams.
 	extensionEvents extensionEventHub
+	// threadSpawns rate-limits agent-initiated thread spawns.
+	threadSpawns threadSpawnLimiter
 	// extensionChatBackend replaces externalChat behind the extension
 	// chat routes. Tests set it; it is nil in a running daemon.
 	extensionChatBackend extensionChatBackend
@@ -921,6 +923,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("POST /api/v1/agents/{id}/ext-chat/handoff-ack", s.handleExtensionChatHandoffAck)
 	mux.HandleFunc("GET /api/v1/agents/{id}/model-switch", s.handleGetAgentModelSwitch)
 	mux.HandleFunc("POST /api/v1/agents/{id}/model-switch", s.handleAgentModelSwitch)
+	mux.HandleFunc("POST /api/v1/agents/{id}/thread-spawn", s.handleAgentThreadSpawn)
 	mux.HandleFunc("GET /api/v1/agents/{id}/ext-chat/events", s.handleExtensionChatEvents)
 	// UI languages contributed by extensions. Separate from
 	// /api/v1/extensions because they are a property of the browser
@@ -1235,6 +1238,10 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/agents/generate-persona", s.handleGeneratePersona)
 	mux.HandleFunc("POST /api/v1/agents/generate-name", s.handleGenerateName)
 	mux.HandleFunc("POST /api/v1/agents/generate-avatar", s.handleGenerateAvatar)
+	mux.HandleFunc("POST /api/v1/agents/hatch", s.handleHatch)
+	mux.HandleFunc("POST /api/v1/agents/hatch-preview", s.handleHatchPreview)
+	mux.HandleFunc("POST /api/v1/agents/hatch-sprite", s.handleHatchSprite)
+	mux.HandleFunc("POST /api/v1/agents/{id}/hatch-sprite", s.handleAgentHatchSprite)
 	mux.HandleFunc("GET /api/v1/agents/preview-avatar", s.handlePreviewAvatar)
 	mux.HandleFunc("DELETE /api/v1/agents/preview-avatar", s.handleDiscardPreviewAvatar)
 	mux.HandleFunc("GET /api/v1/agents/{id}/credentials", s.handleListCredentials)
