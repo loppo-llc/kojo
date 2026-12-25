@@ -378,9 +378,10 @@ func TestHoldAgyWorkspace_PerPromptAgents(t *testing.T) {
 	}
 }
 
-// TestAgyChat_FakeBinary runs Chat against a stand-in agy that records
-// its argv and stdin and replays a canned stream.
+// TestAgyChat_FakeBinary runs per-turn Chat against a stand-in agy that
+// records its argv and stdin and replays a canned stream.
 func TestAgyChat_FakeBinary(t *testing.T) {
+	t.Setenv("KOJO_PERSISTENT_SESSIONS", "0")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	bin := t.TempDir()

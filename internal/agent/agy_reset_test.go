@@ -132,13 +132,15 @@ func TestAgyChatResetsOversizedConversation(t *testing.T) {
 
 	bin := t.TempDir()
 	argsFile := filepath.Join(t.TempDir(), "args")
-	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > '%s'\ncat >/dev/null\nprintf '%%s\\n' '{\"event\":\"init\",\"conversation_id\":\"%s\"}' '{\"event\":\"result\",\"result\":{\"conversation_id\":\"%s\",\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n", argsFile, agyIDB, agyIDB)
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > '%s'\nwhile IFS= read -r _line; do\nprintf '%%s\\n' '{\"event\":\"init\",\"conversation_id\":\"%s\"}' '{\"event\":\"result\",\"result\":{\"conversation_id\":\"%s\",\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\ndone\n", argsFile, agyIDB, agyIDB)
 	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	ch, err := NewAgyBackend(silentLogger()).Chat(context.Background(), a, "hello", "system", ChatOptions{AutomatedTrigger: true})
+	b := NewAgyBackend(silentLogger())
+	t.Cleanup(b.CloseAllSessionsSync)
+	ch, err := b.Chat(context.Background(), a, "hello", "system", ChatOptions{AutomatedTrigger: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -274,6 +274,39 @@ func holdAgyWorkspace(ctx context.Context, agentDirPath string, gen uint64, file
 	}
 }
 
+// syncAgyRules refreshes only kojo's numbered rule chunks (kojo-system-NN.md)
+// for a reused persistent agy session, without taking or releasing holds on
+// mcp_config.json or custom agent definitions. Like holdAgyWorkspace, updates
+// are ordered by prompt generation so an older prompt arriving late never
+// overwrites a newer turn's rules.
+func syncAgyRules(agentDirPath string, gen uint64, files map[string]string) error {
+	if gen == 0 {
+		gen = nextAgyPromptGeneration()
+	}
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+
+	agyWorkspaceMu.Lock()
+	defer agyWorkspaceMu.Unlock()
+
+	if agyRulesWritten[agentDirPath] >= gen {
+		return nil
+	}
+	if err := prepareAgyManagedPaths(agentDirPath, files, true); err != nil {
+		return err
+	}
+	for _, p := range paths {
+		if err := syncAgyManagedFile(p, files[p]); err != nil {
+			return err
+		}
+	}
+	agyRulesWritten[agentDirPath] = gen
+	return nil
+}
+
 // agyWorkspaceConflictLocked returns the hold a turn wanting files must
 // wait for, or nil. Caller holds agyWorkspaceMu.
 func agyWorkspaceConflictLocked(agentDirPath string, files map[string]string) chan struct{} {

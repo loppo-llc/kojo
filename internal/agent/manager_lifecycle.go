@@ -58,6 +58,7 @@ func (m *Manager) ResetData(id string) error {
 	// Fail before erasing the transcript if native context cannot be
 	// cleared. Returning success with a resumable old Agy conversation
 	// would let forgotten content reappear on the next turn.
+	m.closeAgySessionSync(id)
 	if _, err := clearAgySessionCounted(id); err != nil {
 		return fmt.Errorf("reset: clear agy sessions: %w", err)
 	}
@@ -312,10 +313,11 @@ func (m *Manager) Archive(id, passcode string) error {
 	}
 	defer cleanup()
 
-	// Terminate persistent claude processes (main + keyed) before the
-	// tree is packed: an idle lingering session would otherwise survive
-	// the archive and could recreate plaintext files after the seal.
+	// Terminate persistent CLI processes before the tree is packed: an idle
+	// lingering session would otherwise survive the archive and could recreate
+	// plaintext files after the seal.
 	m.closeClaudeSessionSync(id)
+	m.closeAgySessionSync(id)
 
 	if already {
 		if err := m.waitOneShotClear(id); err != nil {
@@ -601,6 +603,7 @@ func (m *Manager) Delete(id string) error {
 	// Remove CLI session files (claude project JSONLs live OUTSIDE the
 	// agent dir, so the RemoveAll below doesn't reach them).
 	m.closeClaudeSessionSync(id)
+	m.closeAgySessionSync(id)
 	clearClaudeSession(id, m.logger)
 
 	// Close cached memory index before removing directory
@@ -2376,6 +2379,7 @@ func (m *Manager) ResetSession(agentID string) error {
 				"agent", agentID, "filesRemoved", files)
 		}
 	case ToolGeminiAgy:
+		m.closeAgySessionSync(agentID)
 		files, cerr := clearAgySessionCounted(agentID)
 		if cerr != nil {
 			m.logger.Warn("CLI session reset: gemini-cli clear partial failure",

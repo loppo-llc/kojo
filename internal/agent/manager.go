@@ -572,6 +572,10 @@ func NewManager(logger *slog.Logger) (*Manager, error) {
 		cb.SetKeyedNoteLockedHandler(m.storeKeyedNoteLocked)
 	}
 
+	if ab, ok := m.backends[ToolGeminiAgy].(*AgyBackend); ok {
+		ab.SetBackgroundTurnHandler(m.handleBackgroundTurn)
+	}
+
 	m.cron = newCronScheduler(m, logger)
 	m.cronPaused = m.store.LoadCronPaused()
 
@@ -4988,6 +4992,7 @@ func (m *Manager) Shutdown() {
 	}
 
 	m.cancelAllOneShots(cause)
+	m.CloseAllAgySessions()
 
 	m.save()
 }
