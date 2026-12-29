@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/loppo-llc/kojo/internal/chathistory"
 	"github.com/loppo-llc/kojo/internal/store"
 )
 
@@ -102,6 +103,7 @@ const UserSenderName = "User"
 // pendingMsg is a single buffered message waiting to be inlined into the next
 // batched notification to the same (groupID, agentID) pair.
 type pendingMsg struct {
+	id           string
 	sender       string
 	content      string
 	timestamp    string // RFC3339
@@ -117,11 +119,12 @@ type pendingMsg struct {
 // notifyState tracks cooldown, pending message buffer, and deferred-timer state
 // per (groupID, agentID).
 type notifyState struct {
-	lastSent time.Time   // when the last notification was successfully sent
-	timer    *time.Timer // pending delivery timer (nil if none)
-	gen      uint64      // generation counter; incremented on cancel to invalidate stale timers
-	inFlight bool        // true while a delivery is in progress (prevents concurrent sends)
-	attempts int         // consecutive non-transient delivery failures for the current batch
+	lastSent         time.Time   // when the last notification was successfully sent
+	timer            *time.Timer // pending delivery timer (nil if none)
+	gen              uint64      // generation counter; incremented on cancel to invalidate stale timers
+	inFlight         bool        // true while a delivery is in progress (prevents concurrent sends)
+	pendingMentioned bool        // true if a mention arrived while a delivery was inFlight
+	attempts         int         // consecutive non-transient delivery failures for the current batch
 
 	// Identity carried between notifyAgent and firePending so the deferred
 	// callback can deliver without re-resolving the (group, agent) pair.
@@ -169,13 +172,28 @@ type GroupDMManager struct {
 	notify   map[string]*notifyState
 	notifyMu sync.Mutex
 
-	// triggerHop records, per agentID, the relay depth of the group-DM
-	// notification batch currently being handled by that agent's turn
-	// (present only while the notification-triggered Chat is in flight).
-	// PostMessage reads it to stamp hop = triggerHop + 1 on posts made
-	// from such a turn. Entries carry an ownership token so a racing
-	// delivery that loses with ErrAgentBusy cannot clobber-then-delete
-	// the winner's live entry on its restore path. Held under notifyMu.
+	// sessionTurns serializes ChatOneShot turns per (groupID:agentID) so
+	// message notifications and lightweight room system notices never
+	// --resume the same per-room backend session concurrently.
+	sessionTurns keyedFIFO
+
+	// freshSession marks (groupID:agentID) pairs whose next notification turn
+	// must discard any persisted native backend session (e.g. after
+	// ClearMessages or member re-addition). Held under notifyMu.
+	freshSession map[string]bool
+
+	// oneShot overrides Manager.ChatOneShot when wired by Server (holder-aware
+	// externalChatRouter) or tests.
+	oneShot func(ctx context.Context, agentID, userMessage string, opts OneShotOpts) (<-chan ChatEvent, error)
+
+	// triggerHop records, per (groupID:agentID), the relay depth of the
+	// group-DM notification batch currently being handled by that agent's
+	// per-room turn (present only while the notification-triggered turn is
+	// in flight). PostMessage reads it to stamp hop = triggerHop + 1 on posts
+	// made to that room from such a turn without interfering with the agent's
+	// main chat or concurrent turns in other rooms. Entries carry an
+	// ownership token so overlapping restore closures stay safe. Held under
+	// notifyMu.
 	triggerHop map[string]triggerHopEntry
 	// triggerHopSeq issues ownership tokens for triggerHop entries.
 	// Held under notifyMu.
@@ -201,17 +219,45 @@ type GroupDMManager struct {
 // NewGroupDMManager creates a new GroupDMManager.
 func NewGroupDMManager(agentMgr *Manager, logger *slog.Logger) *GroupDMManager {
 	m := &GroupDMManager{
-		groups:      make(map[string]*GroupDM),
-		agentMgr:    agentMgr,
-		logger:      logger,
-		notify:      make(map[string]*notifyState),
-		triggerHop:  make(map[string]triggerHopEntry),
-		latestMsgID: make(map[string]string),
-		deleting:    make(map[string]bool),
-		persistGen:  make(map[string]int64),
+		groups:       make(map[string]*GroupDM),
+		agentMgr:     agentMgr,
+		logger:       logger,
+		notify:       make(map[string]*notifyState),
+		freshSession: make(map[string]bool),
+		triggerHop:   make(map[string]triggerHopEntry),
+		latestMsgID:  make(map[string]string),
+		deleting:     make(map[string]bool),
+		persistGen:   make(map[string]int64),
 	}
 	m.load()
 	return m
+}
+
+// SetOneShotRouter installs the Hub holder-aware one-shot router used for
+// Group DM notification turns.
+func (m *GroupDMManager) SetOneShotRouter(fn func(ctx context.Context, agentID, userMessage string, opts OneShotOpts) (<-chan ChatEvent, error)) {
+	m.mu.Lock()
+	m.oneShot = fn
+	m.mu.Unlock()
+}
+
+// SetOneShotForTesting overrides the one-shot chat function used for Group DM
+// notification turns.
+func (m *GroupDMManager) SetOneShotForTesting(fn func(ctx context.Context, agentID, userMessage string, opts OneShotOpts) (<-chan ChatEvent, error)) {
+	m.SetOneShotRouter(fn)
+}
+
+func (m *GroupDMManager) runOneShot(ctx context.Context, agentID, message string, opts OneShotOpts) (<-chan ChatEvent, error) {
+	m.mu.Lock()
+	fn := m.oneShot
+	m.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, agentID, message, opts)
+	}
+	if m.agentMgr == nil {
+		return nil, ErrAgentNotFound
+	}
+	return m.agentMgr.ChatOneShot(ctx, agentID, message, opts)
 }
 
 // LockPatch returns a per-group mutex acquired for the duration of
@@ -658,30 +704,70 @@ func (m *GroupDMManager) Delete(id string, notify bool) error {
 		for _, mem := range members {
 			go m.notifyGroupDeleted(mem.AgentID, id, groupName)
 		}
+	} else {
+		for _, mem := range members {
+			m.cleanupGroupDMSession(mem.AgentID, id)
+		}
 	}
 
 	return nil
 }
 
-// sendSystemNotification sends a system message to an agent and drains the response.
-// Errors from busy/resetting agents are silently ignored; other errors are logged.
-func (m *GroupDMManager) sendSystemNotification(agentID, notification, logContext string) {
+// groupDMSystemPromptExtra builds the per-room system prompt suffix appended to
+// Group DM ChatOneShot turns so each room runs in an isolated session (matching
+// Slack/Discord/WebUI thread behavior) without touching the agent's main chat.
+func (m *GroupDMManager) groupDMSystemPromptExtra(groupID, groupName string) string {
+	safeName := sanitizeHeaderField(groupName)
+	return fmt.Sprintf(
+		"You are handling a Group DM notification for room %q (ID: %s) in an isolated per-room session. "+
+			"This session is completely separate from your main 1:1 chat with the human operator and from other rooms — nothing you output here appears in your main chat or in the Group DM room automatically. "+
+			"To post a reply to the Group DM room, you MUST use the Group DM curl API shown in the message (with `expectedLatestMessageId`). "+
+			"If you have nothing substantive to add or no reply is needed, simply finish your turn without posting.",
+		safeName, groupID,
+	)
+}
+
+// sendSystemNotification sends a lightweight room event (created, renamed,
+// member added/left, deleted) to the agent's isolated per-room session so it
+// never blocks or pollutes the agent's main 1:1 chat.
+func (m *GroupDMManager) sendSystemNotification(agentID, groupID, groupName, notification, logContext string, cleanupAfter bool) {
 	if IsExternalID(agentID) {
 		// External agents get structured events (publishExternal), never
 		// a kojo chat turn.
 		return
 	}
+	key := groupID + ":" + agentID
+	res := m.sessionTurns.Reserve(key)
+	res.Wait()
+	defer res.Release()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	events, err := m.agentMgr.Chat(ctx, agentID, notification, "system", nil, BusySourceNotification)
+	forceFresh := m.isFreshSession(key)
+	opts := OneShotOpts{
+		SessionKey:                        GroupDMSessionKey(agentID, groupID),
+		SystemPromptExtra:                 m.groupDMSystemPromptExtra(groupID, groupName),
+		DisableKojoAttachmentInstructions: true,
+		ForceFreshSession:                 forceFresh,
+	}
+	events, err := m.runOneShot(ctx, agentID, notification, opts)
 	if err != nil {
-		if !errors.Is(err, ErrAgentBusy) && !errors.Is(err, ErrAgentResetting) && !errors.Is(err, ErrAgentArchived) {
+		if !errors.Is(err, ErrAgentBusy) && !errors.Is(err, ErrAgentResetting) && !errors.Is(err, ErrAgentArchived) && !errors.Is(err, ErrAgentNotFound) {
 			m.logger.Warn("failed to send notification", "agent", agentID, "context", logContext, "err", err)
+		}
+		if cleanupAfter {
+			m.cleanupGroupDMSession(agentID, groupID)
 		}
 		return
 	}
+	if forceFresh {
+		m.clearFreshSession(key)
+	}
 	for range events {
+	}
+	if cleanupAfter {
+		m.cleanupGroupDMSession(agentID, groupID)
 	}
 }
 
@@ -691,7 +777,7 @@ func (m *GroupDMManager) notifyGroupDeleted(agentID, groupID, groupName string) 
 		"[Group DM: %s] This group has been deleted.",
 		groupName,
 	)
-	m.sendSystemNotification(agentID, notification, "group_deleted:"+groupID)
+	m.sendSystemNotification(agentID, groupID, groupName, notification, "group_deleted:"+groupID, true)
 }
 
 // notifyGroupCreated sends a lightweight notification about a new group.
@@ -711,7 +797,7 @@ func (m *GroupDMManager) notifyGroupCreated(agentID, groupID, groupName string, 
 		"[Group DM: %s] This group was created with %s. No reply is required.",
 		groupName, memberList,
 	)
-	m.sendSystemNotification(agentID, notification, "group_created:"+groupID)
+	m.sendSystemNotification(agentID, groupID, groupName, notification, "group_created:"+groupID, false)
 }
 
 // PostMessage posts a message to a group and optionally notifies other members.
@@ -885,7 +971,7 @@ func (m *GroupDMManager) postMessage(ctx context.Context, groupID, agentID, cont
 	hop := 0
 	if external {
 		// Computed below from the CAS cursor.
-	} else if th, ok := m.currentTriggerHop(agentID); ok {
+	} else if th, ok := m.currentTriggerHop(groupID, agentID); ok {
 		hop = th + 1
 	}
 
@@ -1045,12 +1131,17 @@ func (m *GroupDMManager) adoptDMFromStore(want map[string]bool) *GroupDM {
 	return nil
 }
 
+// triggerHopKey returns the per-(group, agent) key used in m.triggerHop.
+func triggerHopKey(groupID, agentID string) string {
+	return groupID + ":" + agentID
+}
+
 // currentTriggerHop returns the hop of the notification batch the agent's
-// in-flight turn is handling, if any.
-func (m *GroupDMManager) currentTriggerHop(agentID string) (int, bool) {
+// in-flight turn for groupID is handling, if any.
+func (m *GroupDMManager) currentTriggerHop(groupID, agentID string) (int, bool) {
 	m.notifyMu.Lock()
 	defer m.notifyMu.Unlock()
-	e, ok := m.triggerHop[agentID]
+	e, ok := m.triggerHop[triggerHopKey(groupID, agentID)]
 	return e.hop, ok
 }
 
@@ -1189,10 +1280,13 @@ func (m *GroupDMManager) Messages(groupID string, limit int, before string) ([]*
 // dropped so already-cleared messages are not delivered later.
 func (m *GroupDMManager) ClearMessages(ctx context.Context, groupID string) (int64, error) {
 	m.mu.Lock()
-	if _, err := m.liveGroupLocked(groupID); err != nil {
+	g, err := m.liveGroupLocked(groupID)
+	if err != nil {
 		m.mu.Unlock()
 		return 0, err
 	}
+	members := make([]GroupMember, len(g.Members))
+	copy(members, g.Members)
 	if db := getGlobalStore(); db != nil {
 		n, err := db.SoftDeleteGroupDMMessages(ctx, groupID)
 		if err != nil {
@@ -1202,12 +1296,18 @@ func (m *GroupDMManager) ClearMessages(ctx context.Context, groupID string) (int
 		delete(m.latestMsgID, groupID)
 		m.mu.Unlock()
 		m.cleanNotifyKeys(groupID)
+		for _, mem := range members {
+			m.markFreshSession(groupID, mem.AgentID)
+		}
 		m.logger.Info("group DM messages cleared", "id", groupID, "count", n)
 		return n, nil
 	}
 	delete(m.latestMsgID, groupID)
 	m.mu.Unlock()
 	m.cleanNotifyKeys(groupID)
+	for _, mem := range members {
+		m.markFreshSession(groupID, mem.AgentID)
+	}
 	m.logger.Info("group DM messages cleared", "id", groupID, "count", 0)
 	return 0, nil
 }
@@ -1665,7 +1765,7 @@ func (m *GroupDMManager) notifyRename(agentID, groupID, groupName, oldName, newN
 		"[Group DM: %s] Group renamed from %q to %q by %s.",
 		groupName, oldName, newName, callerName,
 	)
-	m.sendSystemNotification(agentID, notification, "rename:"+groupID)
+	m.sendSystemNotification(agentID, groupID, groupName, notification, "rename:"+groupID, false)
 }
 
 // Notification batching limits. Inlining message bodies keeps agents from
@@ -1808,6 +1908,7 @@ func (m *GroupDMManager) notifyAgent(agentID, groupID, groupName string, msg *Gr
 	ns.groupID = groupID
 	ns.groupName = groupName
 	ns.pendingMsgs = append(ns.pendingMsgs, pendingMsg{
+		id:               msg.ID,
 		sender:           msg.AgentName,
 		content:          msg.Content,
 		timestamp:        msg.Timestamp,
@@ -1824,18 +1925,22 @@ func (m *GroupDMManager) notifyAgent(agentID, groupID, groupName string, msg *Gr
 	elapsed := time.Since(ns.lastSent)
 	// Mentions pierce the cooldown: fire the buffered batch immediately
 	// (cancelling any deferred timer) unless a delivery is already in
-	// flight — in that case the buffer is drained on that delivery's
-	// completion path anyway.
-	if mentioned && !ns.inFlight {
-		if ns.timer != nil {
-			ns.timer.Stop()
-			ns.timer = nil
-			// Invalidate the stopped timer's callback: Stop() can lose the
-			// race against a callback already blocked on notifyMu, and a
-			// stale firePending must not run a second delivery beside ours.
-			ns.gen++
+	// flight — in that case mark pendingMentioned so the buffer flushes
+	// immediately once the in-flight turn completes.
+	if mentioned {
+		if ns.inFlight {
+			ns.pendingMentioned = true
+		} else {
+			if ns.timer != nil {
+				ns.timer.Stop()
+				ns.timer = nil
+				// Invalidate the stopped timer's callback: Stop() can lose the
+				// race against a callback already blocked on notifyMu, and a
+				// stale firePending must not run a second delivery beside ours.
+				ns.gen++
+			}
+			elapsed = effCooldown
 		}
-		elapsed = effCooldown
 	}
 	if elapsed < effCooldown || ns.inFlight || ns.timer != nil {
 		if ns.timer == nil && !ns.inFlight {
@@ -1859,6 +1964,7 @@ func (m *GroupDMManager) notifyAgent(agentID, groupID, groupName string, msg *Gr
 	// sees a partially-consumed pending list.
 	gen := ns.gen
 	ns.inFlight = true
+	ns.pendingMentioned = false
 	pending := ns.pendingMsgs
 	ns.pendingMsgs = nil
 	m.notifyMu.Unlock()
@@ -1878,6 +1984,7 @@ func (m *GroupDMManager) firePending(key string, gen uint64) {
 	}
 	ns.timer = nil
 	if len(ns.pendingMsgs) == 0 {
+		ns.pendingMentioned = false
 		m.notifyMu.Unlock()
 		return
 	}
@@ -1887,6 +1994,7 @@ func (m *GroupDMManager) firePending(key string, gen uint64) {
 	groupName := ns.groupName
 	pending := ns.pendingMsgs
 	ns.pendingMsgs = nil
+	ns.pendingMentioned = false
 	ns.inFlight = true
 	m.notifyMu.Unlock()
 
@@ -2140,11 +2248,97 @@ func (m *GroupDMManager) renderNotification(agentID, groupID, groupName, latestM
 	return b.String()
 }
 
-// deliverNotification sends a batched notification to the agent. On transient
-// failure (busy/resetting), the pending batch is pushed back to the front of
-// the buffer and a retry timer is armed. gen guards against state that was
-// cleaned up mid-delivery.
+// groupDMHistorySnapshot returns the room's recent messages preceding the
+// current pending batch as chathistory entries, so ChatOneShot can bootstrap a
+// fresh per-room backend session (and provide a bounded resume recap) without
+// duplicating the messages already inlined in the notification payload.
+func (m *GroupDMManager) groupDMHistorySnapshot(groupID string, pending []pendingMsg) []chathistory.HistoryMessage {
+	msgs, _, _, err := loadGroupMessages(groupID, 50, "")
+	if err != nil || len(msgs) == 0 {
+		return nil
+	}
+	excludeIDs := make(map[string]struct{}, len(pending))
+	for _, p := range pending {
+		if p.id != "" {
+			excludeIDs[p.id] = struct{}{}
+		}
+	}
+	// Stop at the earliest message belonging to the current pending batch so
+	// neither the batch itself nor anything posted after it is presented as
+	// prior history.
+	cutoff := len(msgs)
+	if len(excludeIDs) > 0 {
+		for i, msg := range msgs {
+			if _, hit := excludeIDs[msg.ID]; hit {
+				cutoff = i
+				break
+			}
+		}
+	}
+	msgs = msgs[:cutoff]
+	if len(msgs) == 0 {
+		return nil
+	}
+	history := make([]chathistory.HistoryMessage, 0, len(msgs))
+	for _, msg := range msgs {
+		userName := msg.AgentName
+		if msg.AgentID == UserSenderID {
+			userName = UserSenderName + " (human operator)"
+		} else if IsExternalID(msg.AgentID) && userName != "" {
+			userName = userName + " (external agent)"
+		}
+		text := msg.Content
+		if len(msg.Attachments) > 0 {
+			names := make([]string, 0, len(msg.Attachments))
+			for _, a := range msg.Attachments {
+				if a.Name != "" {
+					names = append(names, a.Name)
+				} else if a.Path != "" {
+					names = append(names, a.Path)
+				}
+			}
+			if len(names) > 0 {
+				if text != "" {
+					text += "\n"
+				}
+				text += "[attachments: " + strings.Join(names, ", ") + "]"
+			}
+		}
+		history = append(history, chathistory.HistoryMessage{
+			Platform:  "groupdm",
+			ChannelID: groupID,
+			MessageID: msg.ID,
+			UserID:    msg.AgentID,
+			UserName:  userName,
+			Text:      text,
+			Timestamp: msg.Timestamp,
+			IsBot:     msg.AgentID != UserSenderID,
+		})
+	}
+	return history
+}
+
+// deliverNotification sends a batched notification to the agent's isolated
+// per-room ChatOneShot session so Group DM reception never blocks or pollutes
+// the agent's main 1:1 chat (matching Slack/Discord behavior). On transient
+// failure (resetting/switching/quiescing), the pending batch is pushed back to
+// the front of the buffer and a retry timer is armed. gen guards against state
+// that was cleaned up mid-delivery.
 func (m *GroupDMManager) deliverNotification(key string, gen uint64, agentID, groupID, groupName string, pending []pendingMsg) {
+	// Serialize against lightweight system notifications targeting the same
+	// per-room backend session key so we never --resume concurrently.
+	res := m.sessionTurns.Reserve(key)
+	res.Wait()
+	defer res.Release()
+
+	// Re-check that this notification state is still live after waiting.
+	m.notifyMu.Lock()
+	if ns := m.notify[key]; ns == nil || ns.gen != gen {
+		m.notifyMu.Unlock()
+		return
+	}
+	m.notifyMu.Unlock()
+
 	// Re-check silent hours at delivery time — the batch may have been
 	// queued before the agent entered silent hours.
 	if a, ok := m.agentMgr.Get(agentID); ok {
@@ -2172,7 +2366,7 @@ func (m *GroupDMManager) deliverNotification(key string, gen uint64, agentID, gr
 	effCooldown := m.effectiveCooldown(groupID, mode, digestWindow)
 
 	// Snapshot the transcript head right before render. There is a benign
-	// race here — a new post could land between this read and Manager.Chat
+	// race here — a new post could land between this read and ChatOneShot
 	// returning. That's fine: the worst case is the recipient's CAS reply
 	// will get a 409 and a one-message diff, which the documented 409
 	// recovery path already handles. Reading inside the same call also
@@ -2181,57 +2375,44 @@ func (m *GroupDMManager) deliverNotification(key string, gen uint64, agentID, gr
 	// this notification.
 	latestMsgID := m.LatestMessageID(groupID)
 	notification := m.renderNotification(agentID, groupID, groupName, latestMsgID, pending)
+	history := m.groupDMHistorySnapshot(groupID, pending)
+	forceFresh := m.isFreshSession(key)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	// Publish the batch's relay depth (max hop of the messages being
-	// delivered) so a PostMessage issued from the recipient's turn can
-	// stamp hop = triggerHop + 1. Cleared once the turn's event stream is
-	// fully drained (or the Chat call failed).
+	// delivered) keyed by (groupID, agentID) so a PostMessage issued from
+	// this room's turn stamps hop = triggerHop + 1 without affecting the
+	// agent's main chat or concurrent turns in other rooms.
 	triggerHop := 0
 	for _, p := range pending {
 		if p.hop > triggerHop {
 			triggerHop = p.hop
 		}
 	}
-	// Publish only once Chat has ADMITTED our turn. Manager.Chat runs at
-	// most one turn per agent, so after a successful return the admitted
-	// turn is ours and every post the agent makes until the stream drains
-	// belongs to it — publishing earlier would stamp this hop onto an
-	// unrelated in-flight turn's posts during the (slow) prepare window,
-	// and a busy-losing delivery could linger a hop that isn't tied to
-	// any running turn. Residual window: a post issued in the microseconds
-	// between Chat returning and this publish would stamp hop 0; the
-	// backend cannot realistically emit a tool call that fast, and the
-	// failure mode is only a restarted chain that the limit still caps.
-	// (Binding the hop into the turn itself needs a Manager.Chat API
-	// change, which is out of scope here.) The ownership token inside
-	// setTriggerHop keeps overlapping restore closures safe.
-	events, err := m.agentMgr.Chat(ctx, agentID, notification, "system", nil, BusySourceNotification)
-	var restoreTrigger func()
-	if err == nil {
-		restoreTrigger = m.setTriggerHop(agentID, triggerHop)
+	opts := OneShotOpts{
+		SessionKey:                        GroupDMSessionKey(agentID, groupID),
+		History:                           history,
+		HistorySelfUserID:                 agentID,
+		SystemPromptExtra:                 m.groupDMSystemPromptExtra(groupID, groupName),
+		DisableKojoAttachmentInstructions: true,
+		ForceFreshSession:                 forceFresh,
 	}
-
-	m.notifyMu.Lock()
-	ns := m.notify[key]
-	if ns == nil || ns.gen != gen {
-		// Key was cleaned up while we were delivering — drop silently.
-		m.notifyMu.Unlock()
-		if err == nil {
-			m.auditNotificationStream(events, groupID, agentID, notification)
-			restoreTrigger()
-		}
-		return
-	}
-	ns.inFlight = false
-
+	events, err := m.runOneShot(ctx, agentID, notification, opts)
 	if err != nil {
+		m.notifyMu.Lock()
+		ns := m.notify[key]
+		if ns == nil || ns.gen != gen {
+			m.notifyMu.Unlock()
+			return
+		}
+		ns.inFlight = false
 		if errors.Is(err, ErrAgentBusy) || errors.Is(err, ErrAgentResetting) {
-			// Busy — put the batch back at the front and arm a retry.
-			// Re-apply capPending: under sustained busy + inbound traffic
-			// the merged queue could otherwise grow without bound.
+			// Transient unavailable (device switch / quiesce / reset) — put
+			// the batch back at the front and arm a retry.
+			// Re-apply capPending: under sustained unavailable + inbound
+			// traffic the merged queue could otherwise grow without bound.
 			// Dropping the oldest is safe because the renderer reports
 			// omission + points at the full transcript.
 			merged := append(append([]pendingMsg(nil), pending...), ns.pendingMsgs...)
@@ -2243,7 +2424,7 @@ func (m *GroupDMManager) deliverNotification(key string, gen uint64, agentID, gr
 				})
 			}
 			m.notifyMu.Unlock()
-			m.logger.Debug("agent busy, notification re-deferred", "agent", agentID, "group", groupID, "queued", len(merged))
+			m.logger.Debug("agent unavailable, notification re-deferred", "agent", agentID, "group", groupID, "queued", len(merged))
 			return
 		}
 		if errors.Is(err, ErrAgentArchived) {
@@ -2294,24 +2475,40 @@ func (m *GroupDMManager) deliverNotification(key string, gen uint64, agentID, gr
 		return
 	}
 
+	if forceFresh {
+		m.clearFreshSession(key)
+	}
+	restoreTrigger := m.setTriggerHop(groupID, agentID, triggerHop)
+
+	// Drain events while keeping ns.inFlight=true so no second turn for the
+	// same (groupID, agentID) can concurrently resume the same backend session.
+	// The stream is audited: an error event (backend failure) is recorded as a
+	// dead letter rather than silently counting as success. The turn is NOT
+	// retried — the notification was already delivered to the per-room session.
+	m.auditNotificationStream(events, groupID, agentID, notification)
+	restoreTrigger()
+
+	m.notifyMu.Lock()
+	ns := m.notify[key]
+	if ns == nil || ns.gen != gen {
+		// Key was cleaned up while we were delivering — nothing left to arm.
+		m.notifyMu.Unlock()
+		return
+	}
+	ns.inFlight = false
 	ns.lastSent = time.Now()
 	ns.attempts = 0
 	if len(ns.pendingMsgs) > 0 && ns.timer == nil {
-		ns.timer = time.AfterFunc(effCooldown, func() {
+		delay := effCooldown
+		if ns.pendingMentioned {
+			delay = 0
+			ns.pendingMentioned = false
+		}
+		ns.timer = time.AfterFunc(delay, func() {
 			m.firePending(key, gen)
 		})
 	}
 	m.notifyMu.Unlock()
-
-	// Drain events — the recipient's turn runs during this window, with
-	// triggerHop published for hop stamping. The stream is audited: an
-	// error event (backend failure) is recorded
-	// as a dead letter rather than silently counting as success. The turn
-	// is NOT retried — the notification was delivered into the agent's
-	// transcript when Chat accepted it, and re-delivering a delivered
-	// turn would duplicate it.
-	m.auditNotificationStream(events, groupID, agentID, notification)
-	restoreTrigger()
 }
 
 // auditNotificationStream drains a notification turn's event stream and
@@ -2342,26 +2539,24 @@ type triggerHopEntry struct {
 	token uint64
 }
 
-// setTriggerHop publishes agentID's trigger hop and returns a restore
-// function that reinstates the previous state — but only while the entry
-// is still owned by this caller (token match). Two deliveries can race on
-// the same agent (the loser's Chat returns ErrAgentBusy); token ownership
-// guarantees the loser's restore cannot delete or overwrite the winner's
-// still-live entry regardless of set/restore ordering.
-func (m *GroupDMManager) setTriggerHop(agentID string, hop int) (restore func()) {
+// setTriggerHop publishes the (groupID, agentID) turn's trigger hop and
+// returns a restore function that reinstates the previous state — but only
+// while the entry is still owned by this caller (token match).
+func (m *GroupDMManager) setTriggerHop(groupID, agentID string, hop int) (restore func()) {
+	k := triggerHopKey(groupID, agentID)
 	m.notifyMu.Lock()
-	prev, existed := m.triggerHop[agentID]
+	prev, existed := m.triggerHop[k]
 	m.triggerHopSeq++
 	token := m.triggerHopSeq
-	m.triggerHop[agentID] = triggerHopEntry{hop: hop, token: token}
+	m.triggerHop[k] = triggerHopEntry{hop: hop, token: token}
 	m.notifyMu.Unlock()
 	return func() {
 		m.notifyMu.Lock()
-		if cur, ok := m.triggerHop[agentID]; ok && cur.token == token {
+		if cur, ok := m.triggerHop[k]; ok && cur.token == token {
 			if existed {
-				m.triggerHop[agentID] = prev
+				m.triggerHop[k] = prev
 			} else {
-				delete(m.triggerHop, agentID)
+				delete(m.triggerHop, k)
 			}
 		}
 		m.notifyMu.Unlock()
@@ -2642,13 +2837,14 @@ func (m *GroupDMManager) AddMemberAs(id, newAgentID, callerAgentID string, owner
 
 	// Notify existing members about the addition
 	for _, r := range recipients {
-		go m.notifyMemberChange(r.AgentID, id, groupName, callerName, newMember.AgentName, "added")
+		go m.notifyMemberChange(r.AgentID, id, groupName, callerName, newMember.AgentName, "added", false)
 	}
 	// Notify the new member that they were added
 	if newIsExternal {
 		m.publishExternal(newAgentID, ExternalEvent{Type: ExternalEventMemberAdded, GroupID: id})
 	} else {
-		go m.notifyMemberChange(newAgentID, id, groupName, callerName, newMember.AgentName, "added_you")
+		m.markFreshSession(id, newAgentID)
+		go m.notifyMemberChange(newAgentID, id, groupName, callerName, newMember.AgentName, "added_you", false)
 	}
 
 	return cp, nil
@@ -2756,6 +2952,8 @@ func (m *GroupDMManager) LeaveGroup(id, agentID string) error {
 
 	if IsExternalID(agentID) {
 		m.publishExternal(agentID, ExternalEvent{Type: ExternalEventMemberRemoved, GroupID: id})
+	} else {
+		m.cleanupGroupDMSession(agentID, id)
 	}
 	// Notify remaining members (including the last one when group is dissolved)
 	for _, r := range remaining {
@@ -2763,14 +2961,14 @@ func (m *GroupDMManager) LeaveGroup(id, agentID string) error {
 			m.publishExternal(r.AgentID, ExternalEvent{Type: ExternalEventGroupDeleted, GroupID: id})
 			continue
 		}
-		go m.notifyMemberChange(r.AgentID, id, groupName, leaverName, leaverName, "left")
+		go m.notifyMemberChange(r.AgentID, id, groupName, leaverName, leaverName, "left", deleteGroup)
 	}
 
 	return nil
 }
 
 // notifyMemberChange sends a notification about member addition or departure.
-func (m *GroupDMManager) notifyMemberChange(agentID, groupID, groupName, actorName, targetName, action string) {
+func (m *GroupDMManager) notifyMemberChange(agentID, groupID, groupName, actorName, targetName, action string, cleanupAfter bool) {
 	if IsExternalID(agentID) {
 		m.publishExternal(agentID, ExternalEvent{Type: ExternalEventGroupUpdated, GroupID: groupID})
 		return
@@ -2784,7 +2982,7 @@ func (m *GroupDMManager) notifyMemberChange(agentID, groupID, groupName, actorNa
 	case "left":
 		notification = fmt.Sprintf("[Group DM: %s] %s left the group.", groupName, targetName)
 	}
-	m.sendSystemNotification(agentID, notification, action+":"+groupID)
+	m.sendSystemNotification(agentID, groupID, groupName, notification, action+":"+groupID, cleanupAfter)
 }
 
 // RemoveAgent removes an agent from all groups. Groups with fewer than 2 members are deleted.
@@ -3028,7 +3226,51 @@ func (m *GroupDMManager) cleanNotifyKeys(prefix string) {
 			delete(m.notify, key)
 		}
 	}
+	for key := range m.freshSession {
+		if key == prefix || strings.HasPrefix(key, prefix+":") || strings.HasSuffix(key, ":"+prefix) {
+			delete(m.freshSession, key)
+		}
+	}
 	m.notifyMu.Unlock()
+}
+
+func (m *GroupDMManager) markFreshSession(groupID, agentID string) {
+	if groupID == "" || agentID == "" || IsExternalID(agentID) {
+		return
+	}
+	m.notifyMu.Lock()
+	if m.freshSession == nil {
+		m.freshSession = make(map[string]bool)
+	}
+	m.freshSession[groupID+":"+agentID] = true
+	m.notifyMu.Unlock()
+}
+
+func (m *GroupDMManager) isFreshSession(key string) bool {
+	m.notifyMu.Lock()
+	defer m.notifyMu.Unlock()
+	return m.freshSession[key]
+}
+
+func (m *GroupDMManager) clearFreshSession(key string) {
+	m.notifyMu.Lock()
+	delete(m.freshSession, key)
+	m.notifyMu.Unlock()
+}
+
+// cleanupGroupDMSession best-effort removes local native backend session
+// artifacts for an agent's per-room Group DM session (called on group delete
+// or member departure).
+func (m *GroupDMManager) cleanupGroupDMSession(agentID, groupID string) {
+	if agentID == "" || groupID == "" || IsExternalID(agentID) {
+		return
+	}
+	sessionKey := GroupDMSessionKey(agentID, groupID)
+	resetClaudeSessionFiles(agentID, sessionKey, m.logger)
+	_ = deleteCodexThreadRefStrict(agentID, sessionKey)
+	_ = deleteGrokThreadRefStrict(agentID, sessionKey)
+	_ = deleteGeminiThreadRefStrict(agentID, sessionKey)
+	_ = deleteAgyThreadRefStrict(agentID, sessionKey)
 }
 
 // --- Persistence ---

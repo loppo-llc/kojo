@@ -603,6 +603,9 @@ func New(cfg Config) *Server {
 	// inbound-traffic terminus, not an agent host.
 	if s.agents != nil && !cfg.PeerOnly {
 		s.externalChat = newExternalChatRouter(s)
+		if s.groupdms != nil {
+			s.groupdms.SetOneShotRouter(s.externalChat.ChatOneShot)
+		}
 		if s.threads != nil {
 			s.threads.SetOneShotRouter(s.externalChat.ChatOneShot)
 			s.threads.SetOneShotSteerRouter(s.externalChat.SteerOneShot)
