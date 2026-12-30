@@ -172,6 +172,11 @@ type GroupDMManager struct {
 	notify   map[string]*notifyState
 	notifyMu sync.Mutex
 
+	// activeTurns counts in-flight per-room backend turns per (groupID:agentID)
+	// so the Group DM UI can display which members are currently replying.
+	// Held under notifyMu.
+	activeTurns map[string]int
+
 	// sessionTurns serializes ChatOneShot turns per (groupID:agentID) so
 	// message notifications and lightweight room system notices never
 	// --resume the same per-room backend session concurrently.
@@ -223,6 +228,7 @@ func NewGroupDMManager(agentMgr *Manager, logger *slog.Logger) *GroupDMManager {
 		agentMgr:     agentMgr,
 		logger:       logger,
 		notify:       make(map[string]*notifyState),
+		activeTurns:  make(map[string]int),
 		freshSession: make(map[string]bool),
 		triggerHop:   make(map[string]triggerHopEntry),
 		latestMsgID:  make(map[string]string),
@@ -722,7 +728,8 @@ func (m *GroupDMManager) groupDMSystemPromptExtra(groupID, groupName string) str
 		"You are handling a Group DM notification for room %q (ID: %s) in an isolated per-room session. "+
 			"This session is completely separate from your main 1:1 chat with the human operator and from other rooms — nothing you output here appears in your main chat or in the Group DM room automatically. "+
 			"To post a reply to the Group DM room, you MUST use the Group DM curl API shown in the message (with `expectedLatestMessageId`). "+
-			"If you have nothing substantive to add or no reply is needed, simply finish your turn without posting.",
+			"If you have nothing substantive to add or no reply is needed, simply finish your turn without posting. "+
+			"If you complete meaningful work or reach a conclusion the human operator should know about, you may optionally send a completion report to your main chat or a thread via `POST /api/v1/agents/{AGENT_ID}/report` (see groupdm.md); skip reporting for routine chatter.",
 		safeName, groupID,
 	)
 }
@@ -2399,6 +2406,8 @@ func (m *GroupDMManager) deliverNotification(key string, gen uint64, agentID, gr
 		DisableKojoAttachmentInstructions: true,
 		ForceFreshSession:                 forceFresh,
 	}
+	m.beginActiveTurn(key)
+	defer m.endActiveTurn(key)
 	events, err := m.runOneShot(ctx, agentID, notification, opts)
 	if err != nil {
 		m.notifyMu.Lock()
@@ -3232,6 +3241,55 @@ func (m *GroupDMManager) cleanNotifyKeys(prefix string) {
 		}
 	}
 	m.notifyMu.Unlock()
+}
+
+func (m *GroupDMManager) beginActiveTurn(key string) {
+	m.notifyMu.Lock()
+	if m.activeTurns == nil {
+		m.activeTurns = make(map[string]int)
+	}
+	m.activeTurns[key]++
+	m.notifyMu.Unlock()
+}
+
+func (m *GroupDMManager) endActiveTurn(key string) {
+	m.notifyMu.Lock()
+	if n := m.activeTurns[key]; n <= 1 {
+		delete(m.activeTurns, key)
+	} else {
+		m.activeTurns[key] = n - 1
+	}
+	m.notifyMu.Unlock()
+}
+
+// ActiveAgents returns the members of groupID currently running a per-room
+// notification turn, ordered by the room's member list.
+func (m *GroupDMManager) ActiveAgents(groupID string) []GroupActiveAgent {
+	m.mu.Lock()
+	g, ok := m.groups[groupID]
+	if !ok {
+		m.mu.Unlock()
+		return []GroupActiveAgent{}
+	}
+	members := m.copyGroup(g).Members
+	m.mu.Unlock()
+
+	m.notifyMu.Lock()
+	defer m.notifyMu.Unlock()
+	out := make([]GroupActiveAgent, 0)
+	for _, mem := range members {
+		if m.activeTurns[groupID+":"+mem.AgentID] > 0 {
+			name := mem.AgentName
+			if name == "" {
+				name = mem.AgentID
+			}
+			out = append(out, GroupActiveAgent{
+				AgentID:   mem.AgentID,
+				AgentName: name,
+			})
+		}
+	}
+	return out
 }
 
 func (m *GroupDMManager) markFreshSession(groupID, agentID string) {

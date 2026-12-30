@@ -142,6 +142,10 @@ func TestGroupDMNotification_DoesNotBlockOrPolluteMainChat(t *testing.T) {
 	}
 	for range mainEvents2 {
 	}
+	busyDeadline2 := time.Now().Add(2 * time.Second)
+	for mgr.IsBusy("ag_alice") && time.Now().Before(busyDeadline2) {
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	// Release Group DM turn and wait for inFlight to clear.
 	close(releaseGDM)
@@ -538,4 +542,52 @@ func TestGroupDMClearMessages_ForcesFreshSessionOnNextDelivery(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for second notification")
 	}
+}
+
+func TestGroupDMManager_ActiveAgents(t *testing.T) {
+	gdm, _ := setupGroupDMTest(t)
+	g, err := gdm.Create("ActiveRoom", []string{"ag_alice", "ag_bob"}, 1, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active := gdm.ActiveAgents(g.ID); len(active) != 0 {
+		t.Fatalf("initial activeAgents = %+v, want empty", active)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	gdm.SetOneShotForTesting(func(ctx context.Context, agentID, userMessage string, opts OneShotOpts) (<-chan ChatEvent, error) {
+		ch := make(chan ChatEvent, 1)
+		close(started)
+		go func() {
+			<-release
+			ch <- ChatEvent{Type: "done"}
+			close(ch)
+		}()
+		return ch, nil
+	})
+
+	if _, err := gdm.PostMessage(context.Background(), g.ID, "ag_bob", "ping @Alice", "", true); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Alice turn to start")
+	}
+
+	active := gdm.ActiveAgents(g.ID)
+	if len(active) != 1 || active[0].AgentID != "ag_alice" || active[0].AgentName != "Alice" {
+		t.Fatalf("activeAgents while running = %+v, want [Alice]", active)
+	}
+
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(gdm.ActiveAgents(g.ID)) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("activeAgents did not clear after turn ended: %+v", gdm.ActiveAgents(g.ID))
 }

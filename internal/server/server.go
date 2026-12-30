@@ -927,6 +927,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("GET /api/v1/agents/{id}/model-switch", s.handleGetAgentModelSwitch)
 	mux.HandleFunc("POST /api/v1/agents/{id}/model-switch", s.handleAgentModelSwitch)
 	mux.HandleFunc("POST /api/v1/agents/{id}/thread-spawn", s.handleAgentThreadSpawn)
+	mux.HandleFunc("POST /api/v1/agents/{id}/report", s.handleAgentReport)
 	mux.HandleFunc("GET /api/v1/agents/{id}/ext-chat/events", s.handleExtensionChatEvents)
 	// UI languages contributed by extensions. Separate from
 	// /api/v1/extensions because they are a property of the browser

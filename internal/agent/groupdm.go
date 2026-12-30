@@ -162,6 +162,13 @@ type GroupMember struct {
 	DigestWindow int `json:"digestWindow,omitempty"`
 }
 
+// GroupActiveAgent identifies a member currently processing a notification
+// turn in this room's isolated per-room session.
+type GroupActiveAgent struct {
+	AgentID   string `json:"agentId"`
+	AgentName string `json:"agentName"`
+}
+
 // GroupMessage is a single message in a group DM transcript.
 type GroupMessage struct {
 	ID          string              `json:"id"`

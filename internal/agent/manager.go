@@ -250,8 +250,9 @@ type Manager struct {
 	OnAttentionRaised func(agentID, reason string, at time.Time)
 
 	// chatWatchers tracks per-agent channels notified when a new chat starts.
-	chatWatchers   map[string]map[*chatWatcher]struct{}
-	chatWatchersMu sync.Mutex
+	chatWatchers      map[string]map[*chatWatcher]struct{}
+	directMsgWatchers map[string]map[*directMsgWatcher]struct{}
+	chatWatchersMu    sync.Mutex
 
 	// oneShotCancels tracks cancel functions for in-flight one-shot chats
 	// (e.g. Slack) so they can be cleaned up on Shutdown or agent Delete.
@@ -4376,11 +4377,18 @@ type chatWatcher struct {
 	ch chan struct{}
 }
 
+type directMsgWatcher struct {
+	ch chan *Message
+}
+
 // WatchChatStart returns a channel that receives a signal whenever a new chat
 // starts for the given agent. Call the returned function to unsubscribe.
 func (m *Manager) WatchChatStart(agentID string) (<-chan struct{}, func()) {
 	w := &chatWatcher{ch: make(chan struct{}, 1)}
 	m.chatWatchersMu.Lock()
+	if m.chatWatchers == nil {
+		m.chatWatchers = make(map[string]map[*chatWatcher]struct{})
+	}
 	if m.chatWatchers[agentID] == nil {
 		m.chatWatchers[agentID] = make(map[*chatWatcher]struct{})
 	}
@@ -4394,6 +4402,77 @@ func (m *Manager) WatchChatStart(agentID string) (<-chan struct{}, func()) {
 		}
 		m.chatWatchersMu.Unlock()
 	}
+}
+
+// WatchDirectMessages returns a channel that receives assistant messages
+// appended outside a streaming turn (e.g. POST /api/v1/agents/{id}/report).
+func (m *Manager) WatchDirectMessages(agentID string) (<-chan *Message, func()) {
+	w := &directMsgWatcher{ch: make(chan *Message, 8)}
+	m.chatWatchersMu.Lock()
+	if m.directMsgWatchers == nil {
+		m.directMsgWatchers = make(map[string]map[*directMsgWatcher]struct{})
+	}
+	if m.directMsgWatchers[agentID] == nil {
+		m.directMsgWatchers[agentID] = make(map[*directMsgWatcher]struct{})
+	}
+	m.directMsgWatchers[agentID][w] = struct{}{}
+	m.chatWatchersMu.Unlock()
+	return w.ch, func() {
+		m.chatWatchersMu.Lock()
+		delete(m.directMsgWatchers[agentID], w)
+		if len(m.directMsgWatchers[agentID]) == 0 {
+			delete(m.directMsgWatchers, agentID)
+		}
+		m.chatWatchersMu.Unlock()
+	}
+}
+
+func (m *Manager) notifyDirectMessage(agentID string, msg *Message) {
+	if msg == nil {
+		return
+	}
+	m.chatWatchersMu.Lock()
+	watchers := m.directMsgWatchers[agentID]
+	for w := range watchers {
+		cp := *msg
+		select {
+		case w.ch <- &cp:
+		default:
+		}
+	}
+	m.chatWatchersMu.Unlock()
+}
+
+// AppendAssistantMessage appends an assistant-role message directly to the
+// agent's main chat transcript without acquiring the busy slot or launching
+// a new backend turn. Used by self-initiated completion reports so an agent
+// running in an isolated session (e.g. Group DM) can surface results to the
+// operator without interrupting any in-flight main-chat turn.
+func (m *Manager) AppendAssistantMessage(agentID, content string) (*Message, error) {
+	m.mu.Lock()
+	a, ok := m.agents[agentID]
+	if !ok {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: %s", ErrAgentNotFound, agentID)
+	}
+	if a.Archived {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: %s", ErrAgentArchived, agentID)
+	}
+	agCopy := *a
+	m.mu.Unlock()
+
+	msg := assembleAssistantMessage(content, "", nil, nil)
+	if err := appendMessage(agentID, msg); err != nil {
+		return nil, err
+	}
+	m.updateLastMessagePreview(agentID, msg)
+	m.notifyDirectMessage(agentID, msg)
+	if m.OnChatDone != nil {
+		msgCopy := *msg
+		go m.OnChatDone(&agCopy, &msgCopy)
+	}
+	return msg, nil
 }
 
 // notifyChatStart signals all watchers that a new chat has started for agentID.

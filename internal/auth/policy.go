@@ -153,6 +153,12 @@ func AllowNonOwner(p Principal, method, path string) bool {
 	if id, sub, ok := SplitAgentIDPath(path); ok && sub == "/thread-spawn" {
 		return method == http.MethodPost && p.IsAgent() && p.AgentID == id
 	}
+	// Agent-driven completion report: strictly the agent itself (Owner passes
+	// via the top-level short-circuit), so neither another agent nor an
+	// owner-deputy can forge assistant messages on another agent's behalf.
+	if id, sub, ok := SplitAgentIDPath(path); ok && sub == "/report" {
+		return method == http.MethodPost && p.IsAgent() && p.AgentID == id
+	}
 
 	// An owner-deputy holds the Owner's authority over the whole API —
 	// itself included — except the grant-management routes, so it can
