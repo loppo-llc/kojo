@@ -91,15 +91,16 @@ describe("buildAgentSavePayload", () => {
 
   it("forwards codexFast only for the stock codex tool", () => {
     expect(buildAgentSavePayload(baseState({ tool: "codex", codexFast: true })).codexFast).toBe(true);
+    expect(buildAgentSavePayload(baseState({ tool: " codex ", codexFast: true })).codexFast).toBe(true);
     expect(buildAgentSavePayload(baseState({ tool: "codex", codexFast: false })).codexFast).toBe(false);
     expect(buildAgentSavePayload(baseState({ tool: "codex" })).codexFast).toBeUndefined();
     expect(buildAgentSavePayload(baseState({ tool: "custom-codex", codexFast: true })).codexFast).toBeUndefined();
     expect(buildAgentSavePayload(baseState({ tool: "claude", codexFast: true })).codexFast).toBeUndefined();
   });
 
-  it("forwards maxOutputTokens only for gemini", () => {
-    expect(buildAgentSavePayload(baseState({ tool: "gemini-api", maxOutputTokens: 8192 })).maxOutputTokens).toBe(8192);
-    expect(buildAgentSavePayload(baseState({ tool: "gemini-api" })).maxOutputTokens).toBe(0);
+  it("forwards maxOutputTokens only for pi", () => {
+    expect(buildAgentSavePayload(baseState({ tool: "pi", maxOutputTokens: 8192 })).maxOutputTokens).toBe(8192);
+    expect(buildAgentSavePayload(baseState({ tool: "pi" })).maxOutputTokens).toBe(0);
     expect(buildAgentSavePayload(baseState({ tool: "claude", maxOutputTokens: 8192 })).maxOutputTokens).toBeUndefined();
   });
 
@@ -215,13 +216,13 @@ describe("buildAgentSavePayload", () => {
 });
 
 describe("discoversCustomModels", () => {
-  it("covers free-URL custom backends and local custom-opencode presets only", () => {
+  it("covers free-URL custom backends and local pi presets only", () => {
     expect(discoversCustomModels("custom-codex", "http://localhost:8080")).toBe(true);
-    expect(discoversCustomModels("custom-opencode", "http://127.0.0.1:8099/v1")).toBe(true);
-    expect(discoversCustomModels("custom-opencode", "https://openrouter.ai/api/v1")).toBe(false);
-    expect(discoversCustomModels("custom-opencode", "")).toBe(false);
-    expect(discoversCustomModels("custom-opencode", "http://127.0.0.1:8080")).toBe(false);
-    expect(discoversCustomModels("custom-opencode", "http://127.0.0.1:8080/v1?x")).toBe(false);
+    expect(discoversCustomModels("pi", "http://127.0.0.1:8099/v1")).toBe(true);
+    expect(discoversCustomModels("pi", "https://openrouter.ai/api/v1")).toBe(false);
+    expect(discoversCustomModels("pi", "")).toBe(false);
+    expect(discoversCustomModels("pi", "http://127.0.0.1:8080")).toBe(false);
+    expect(discoversCustomModels("pi", "http://127.0.0.1:8080/v1?x")).toBe(false);
     expect(discoversCustomModels("claude", "http://127.0.0.1:8080/v1")).toBe(false);
   });
 });

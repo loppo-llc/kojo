@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// gemini PTY sessions are refused on Windows before these are reached.
+// pi PTY sessions are refused on Windows before these are reached.
 func makeKeyFIFO(string) error {
 	return errors.New("key fifo is not supported on Windows")
 }

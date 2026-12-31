@@ -147,7 +147,7 @@ func StageDatabases(ctx context.Context, opts StageOptions) (StageResult, error)
 		})
 	}
 
-	// d) & e) per-agent opencode.db and memory/*.db
+	// d) per-agent memory/*.db (Pi sessions are plain .jsonl files backed up directly)
 	agentsDir := filepath.Join(opts.ConfigDir, "agents")
 	if entries, err := os.ReadDir(agentsDir); err == nil {
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
@@ -158,16 +158,7 @@ func StageDatabases(ctx context.Context, opts StageOptions) (StageResult, error)
 			agentID := entry.Name()
 			agentRoot := filepath.Join(agentsDir, agentID)
 
-			// d) opencode.db
-			openCodeRel := filepath.ToSlash(filepath.Join("agents", agentID, ".opencode-home", "data", "opencode", "opencode.db"))
-			jobs = append(jobs, dbJob{
-				srcPath:       filepath.Join(agentRoot, ".opencode-home", "data", "opencode", "opencode.db"),
-				stageRelPath:  "provider-sqlite/opencode/" + agentID + "/opencode.db",
-				originKind:    "configdir",
-				originRelPath: openCodeRel,
-			})
-
-			// e) agents/<agentId>/memory/*.db
+			// agents/<agentId>/memory/*.db
 			memDir := filepath.Join(agentRoot, "memory")
 			memEntries, merr := os.ReadDir(memDir)
 			if merr != nil {

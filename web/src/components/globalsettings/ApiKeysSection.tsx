@@ -1,3 +1,4 @@
+import type { AnthropicApiKeyHook } from "./useAnthropicApiKey";
 import type { EmbeddingModelHook } from "./useEmbeddingModel";
 import type { GeminiApiKeyHook } from "./useGeminiApiKey";
 import type { OpenAIApiKeyHook } from "./useOpenAIApiKey";
@@ -10,20 +11,75 @@ import { Button } from "../ui/Button";
 import { useT } from "../../lib/i18n";
 
 interface Props {
+  anthropic: AnthropicApiKeyHook;
   gemini: GeminiApiKeyHook;
   embedding: EmbeddingModelHook;
   openai: OpenAIApiKeyHook;
   xai: XAIApiKeyHook;
 }
 
-/** API Keys section — image, embedding, and voice credentials. */
-export function ApiKeysSection({ gemini, embedding, openai, xai }: Props) {
+/** API Keys section — LLM, image, embedding, and voice credentials. */
+export function ApiKeysSection({ anthropic, gemini, embedding, openai, xai }: Props) {
   const t = useT();
   return (
     <SectionCard
       title={t("gs.apiKeys")}
       description={t("gs.apiKeysDesc")}
     >
+      <div className="mb-3 rounded-[10px] border border-hairline bg-raised p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-ink">Anthropic API</div>
+            <div className="mt-0.5 text-[12px]">
+              {anthropic.loadError ? (
+                <span className="text-lamp-err">{t("gs.keyStatusError")}</span>
+              ) : anthropic.configured ? (
+                <span className="text-lamp-run">{t("gs.configured")}</span>
+              ) : anthropic.hasFallback ? (
+                <span className="text-lamp-warn">{t("gs.usingFallback")}</span>
+              ) : (
+                <span className="text-ink-faint">{t("gs.notConfigured")}</span>
+              )}
+            </div>
+            <div className="mt-0.5 text-[11px] text-ink-faint">{t("gs.anthropicKeyHelp")}</div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button onClick={anthropic.toggleEditing}>
+              {anthropic.editing ? t("common.cancel") : anthropic.configured ? t("gs.update") : t("gs.configure")}
+            </Button>
+            {anthropic.configured && (
+              <button
+                onClick={anthropic.remove}
+                aria-label={t("gs.removeAnthropicKey")}
+                className="rounded-md px-1.5 text-ink-faint transition-colors hover:text-lamp-err"
+              >
+                &times;
+              </button>
+            )}
+          </div>
+        </div>
+
+        {anthropic.editing && (
+          <div className="mt-3 space-y-2 border-t border-hairline pt-3">
+            <Input
+              mono
+              type="password"
+              value={anthropic.input}
+              onChange={(e) => anthropic.setInput(e.target.value)}
+              placeholder="sk-ant-..."
+            />
+            <Button
+              variant="primary"
+              onClick={anthropic.save}
+              disabled={anthropic.saving || !anthropic.input.trim()}
+              className="w-full"
+            >
+              {anthropic.saving ? t("settings.saving") : t("gs.save")}
+            </Button>
+          </div>
+        )}
+      </div>
+
       <div className="rounded-[10px] border border-hairline bg-raised p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">

@@ -47,6 +47,9 @@ func (s *Server) handleGetAPIKey(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if provider == "anthropic" {
+		hasFallback = strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != ""
+	}
 	if provider == "openai" {
 		hasFallback = strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) != ""
 	}

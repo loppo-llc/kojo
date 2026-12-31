@@ -242,29 +242,30 @@ describe("toolModels — Opus 5 / effort defaults", () => {
     expect(defaultEffortForModel("grok-4.5")).toBe("high");
   });
 
-  it("gemini lists carbon, argon (default) and flash with low/medium/high, default medium", () => {
-    expect(modelsForTool("gemini-api")).toEqual(["gemini-helium", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"]);
-    expect(defaultModelForTool("gemini-api")).toBe("gemini-4-argon");
+  it("pi lists Anthropic + Gemini models; carbon, argon, and flash use low/medium/high, default medium", () => {
+    expect(modelsForTool("pi")).toContain("claude-sonnet-5-6");
+    expect(modelsForTool("pi")).toContain("claude-opus-5-6");
+    expect(modelsForTool("pi")).toContain("gemini-4-argon");
+    expect(defaultModelForTool("pi")).toBe("claude-sonnet-5-6");
     for (const m of ["gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"]) {
-      expect(effortLevelsForModel(m)).toEqual(["low", "medium", "high"]);
-      expect(defaultEffortForModel(m)).toBe("medium");
+      expect(effortLevelsForModel(m, "pi")).toEqual(["low", "medium", "high"]);
+      expect(defaultEffortForModel(m, "pi")).toBe("medium");
     }
-    expect(effortLevelsForModel("flash")).toEqual(["low", "medium", "high"]);
+    expect(effortLevelsForModel("flash", "pi")).toEqual(["low", "medium", "high"]);
   });
 
-  it("gemini-4-hydrogen defaults to high; no xhigh on gemini-api (OpenCode rejects it)", () => {
-    expect(effortLevelsForModel("gemini-4-hydrogen", "gemini-api")).toEqual(["low", "medium", "high"]);
-    expect(defaultEffortForModel("gemini-4-hydrogen", "gemini-api")).toBe("high");
+  it("gemini-4-hydrogen, gemini-4-neon, and gemini-helium support xhigh on pi and default to high", () => {
+    for (const m of ["gemini-4-hydrogen", "gemini-4-neon", "gemini-helium"]) {
+      expect(effortLevelsForModel(m, "pi")).toEqual(["low", "medium", "high", "xhigh"]);
+      expect(defaultEffortForModel(m, "pi")).toBe("high");
+    }
   });
 
-  it("gemini-4-neon defaults to high; no xhigh on gemini-api (OpenCode rejects it)", () => {
-    expect(effortLevelsForModel("gemini-4-neon", "gemini-api")).toEqual(["low", "medium", "high"]);
-    expect(defaultEffortForModel("gemini-4-neon", "gemini-api")).toBe("high");
-  });
-
-  it("gemini-helium defaults to high; no xhigh on gemini-api (OpenCode rejects it)", () => {
-    expect(effortLevelsForModel("gemini-helium", "gemini-api")).toEqual(["low", "medium", "high"]);
-    expect(defaultEffortForModel("gemini-helium", "gemini-api")).toBe("high");
+  it("Anthropic models on pi expose full low..max ladder for 4.7+/5.x and no xhigh for 4.6", () => {
+    expect(effortLevelsForModel("claude-opus-5-6", "pi")).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(effortLevelsForModel("claude-sonnet-5-6", "pi")).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(effortLevelsForModel("claude-opus-4-6", "pi")).toEqual(["low", "medium", "high", "max"]);
+    expect(effortLevelsForModel("custom-model-id", "pi")).toEqual([]);
   });
 });
 

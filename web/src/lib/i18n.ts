@@ -1133,6 +1133,10 @@ const messages = {
     ja: "転移時にスキップされたファイル: {count}件",
     en: "Files skipped during transfer: {count}",
   },
+  "skips.obsoleteOpenCode": {
+    ja: "旧 OpenCode 形式のセッションは廃止されたためスキップしました（新規 Pi セッションで継続します）。",
+    en: "Legacy OpenCode session format is obsolete and was skipped (continuing with a fresh Pi session).",
+  },
   "chat.attentionDismissFailed": {
     ja: "呼び出しを閉じられませんでした",
     en: "Could not dismiss the call",
@@ -1694,6 +1698,20 @@ const messages = {
   "field.effortCliDefault": { ja: "既定 (CLI 設定)", en: "default (CLI config)" },
   "field.modelDefault": { ja: "既定 (CLI 設定)", en: "default (CLI config)" },
   "field.tool": { ja: "ツール", en: "Tool" },
+  "field.harness": { ja: "ハーネス", en: "Harness" },
+  "field.useCustomEndpoint": {
+    ja: "カスタムエンドポイントを使う",
+    en: "Use custom endpoint",
+  },
+  "field.piProvider": { ja: "プロバイダ", en: "Provider" },
+  "field.toolPiHelp": {
+    ja: "Pi (pi CLI) 経由で API キー接続する。Anthropic / Google Gemini の API キーは Global Settings > API キーで設定する。",
+    en: "Connects via API key through Pi (pi CLI). Configure Anthropic / Google Gemini keys in Global Settings > API Keys.",
+  },
+  "field.toolPiCustomHelp": {
+    ja: "Pi (pi CLI) 経由で OpenRouter / Groq / DeepSeek / ローカル推論サーバー等の OpenAI 互換プロバイダへ接続する。",
+    en: "Connects to OpenAI-compatible providers (OpenRouter, Groq, DeepSeek, local servers, etc.) through Pi (pi CLI).",
+  },
   "field.modelName": { ja: "モデル名", en: "model name" },
   "field.fileStorage": { ja: "ファイル保存先", en: "File Storage" },
   "field.fileStorageHelp": {
@@ -1754,6 +1772,14 @@ const messages = {
   "gs.openaiImageHelp": {
     ja: "GPT Image 2によるエージェントのアバター生成",
     en: "Agent avatar generation with GPT Image 2",
+  },
+  "gs.anthropicKeyHelp": {
+    ja: "Pi ハーネスでの Anthropic Claude モデル実行",
+    en: "Anthropic Claude models via the Pi harness",
+  },
+  "gs.removeAnthropicKey": {
+    ja: "Anthropic API キーを削除",
+    en: "Remove Anthropic API key",
   },
   "gs.archivedAgents": {
     ja: "アーカイブ済みエージェント",
@@ -2217,10 +2243,14 @@ const messages = {
     en: "Launches the Antigravity CLI (agy) TUI. You can also sign in with your Google account from this TUI.",
   },
   "ns.geminiHelp": {
-    ja: "Gemini モデルを OpenCode (opencode CLI) の TUI で動かす。Global Settings の Gemini API キーを使い、~/.config/opencode などの個人設定・ログインは読まない。",
-    en: "Runs Gemini models in the OpenCode (opencode CLI) TUI, using the Gemini API key from Global Settings; your own ~/.config/opencode settings and logins are never read.",
+    ja: "Anthropic / Google Gemini モデルを Pi (pi CLI) の TUI で動かす。Global Settings の API キーを使い、~/.pi などの個人設定は読まない。",
+    en: "Runs Anthropic / Google Gemini models in the Pi (pi CLI) TUI using API keys from Global Settings; your own ~/.pi settings are never read.",
   },
-  "tool.viaOpenCode": { ja: "OpenCode 経由", en: "via OpenCode" },
+  "tool.viaOpenCode": { ja: "Pi (API)", en: "Pi (API)" },
+  "ns.yoloPi": {
+    ja: "Pi は確認プロンプトなしでツールを実行する",
+    en: "Pi runs tools without interactive approval prompts",
+  },
   "ns.yoloOther": {
     ja: "権限確認をスキップする",
     en: "Skip permission prompts",

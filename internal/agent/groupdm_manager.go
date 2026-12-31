@@ -3327,7 +3327,7 @@ func (m *GroupDMManager) cleanupGroupDMSession(agentID, groupID string) {
 	resetClaudeSessionFiles(agentID, sessionKey, m.logger)
 	_ = deleteCodexThreadRefStrict(agentID, sessionKey)
 	_ = deleteGrokThreadRefStrict(agentID, sessionKey)
-	_ = deleteGeminiThreadRefStrict(agentID, sessionKey)
+	_ = deletePiThreadRefStrict(agentID, sessionKey)
 	_ = deleteAgyThreadRefStrict(agentID, sessionKey)
 }
 

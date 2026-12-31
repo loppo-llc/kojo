@@ -237,7 +237,7 @@ const treeKillGrace = 3 * time.Second
 // shares the session DB with the old one, and kojo exiting right after
 // Stop must not cut a background reap short.
 func tmuxKillSessionFor(tool, name string) {
-	if tool != toolGemini {
+	if tool != toolPi {
 		_ = tmuxKillSession(name)
 		return
 	}

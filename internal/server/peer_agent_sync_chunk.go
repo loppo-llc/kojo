@@ -155,9 +155,10 @@ type peerAgentSyncChunkedBeginRequest struct {
 	Memory      *store.AgentMemoryRecord  `json:"memory,omitempty"`
 	AgentToken  string                    `json:"agent_token,omitempty"`
 	GrokSession *grokSessionWire          `json:"grok_session,omitempty"`
-	// GeminiSession rides begin like GrokSession: refs + session
-	// exports are one indivisible artifact (see fitAgentSyncSessions).
-	GeminiSession *geminiSessionWire   `json:"opencode_session,omitempty"`
+	// PiSession rides begin like GrokSession: refs + session .jsonl files
+	// are one indivisible artifact (see fitAgentSyncSessions).
+	PiSession             *piSessionWire  `json:"pi_session,omitempty"`
+	LegacyOpenCodeSession json.RawMessage `json:"opencode_session,omitempty"`
 	Credentials   *[]*agent.Credential `json:"credentials,omitempty"`
 	CustomAPIKey  *string              `json:"custom_api_key,omitempty"`
 
@@ -231,7 +232,8 @@ func (s *Server) handlePeerAgentSyncChunkedBegin(w http.ResponseWriter, r *http.
 		Memory:                    bReq.Memory,
 		AgentToken:                bReq.AgentToken,
 		GrokSession:               bReq.GrokSession,
-		GeminiSession:             bReq.GeminiSession,
+		PiSession:                 bReq.PiSession,
+		LegacyOpenCodeSession:     bReq.LegacyOpenCodeSession,
 		Credentials:               bReq.Credentials,
 		CustomAPIKey:              bReq.CustomAPIKey,
 		SinceMessageSeq:           bReq.SinceMessageSeq,

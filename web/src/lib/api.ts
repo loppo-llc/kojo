@@ -30,7 +30,8 @@ export interface ServerInfo {
   tools?: Record<string, { available: boolean; path: string }>;
   shellTool: string; // "tmux" on Unix, "shell" on Windows
   agentBackends?: Record<string, boolean>;
-  // Whitelisted OpenAI-compatible providers for the custom-opencode tool.
+  // Whitelisted OpenAI-compatible providers for Pi custom providers.
+  piPresets?: CustomOpenCodePreset[];
   customOpenCodePresets?: CustomOpenCodePreset[];
 }
 

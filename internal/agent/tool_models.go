@@ -23,7 +23,14 @@ var builtinToolModels = map[string][]string{
 		"gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.2",
 	},
 	ToolGrok: {"grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"},
-	ToolGeminiAPI: {
+	ToolPi: {
+		// Anthropic API models
+		"claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6",
+		"claude-opus-5-6", "claude-opus-5-5", "claude-opus-5",
+		"claude-fable-5-2", "claude-fable-5-1", "claude-fable-5",
+		"claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
+		"claude-haiku-5-5",
+		// Google Gemini API models
 		"gemini-helium", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon",
 		"gemini-3.8-flash",
 	},
@@ -35,7 +42,7 @@ var builtinToolModels = map[string][]string{
 
 // customToolNames are the backends whose model ids come from an
 // operator-supplied endpoint, so no fixed list exists.
-var customToolNames = []string{ToolCustomClaude, ToolCustomCodex, ToolCustomBare, ToolCustomOpenCode}
+var customToolNames = []string{ToolCustomClaude, ToolCustomCodex, ToolCustomBare}
 
 // KnownTool reports whether tool names a backend kojo can run.
 func KnownTool(tool string) bool {
@@ -45,7 +52,8 @@ func KnownTool(tool string) bool {
 }
 
 // ToolModelAllowed reports whether model is selectable on tool. Custom
-// backends accept any non-empty id.
+// backends accept any non-empty id. For ToolPi with a CustomBaseURL, callers
+// targeting a custom provider use ToolModelAllowedForAgent instead.
 func ToolModelAllowed(tool, model string) bool {
 	if model == "" {
 		return false

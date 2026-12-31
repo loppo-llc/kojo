@@ -151,13 +151,13 @@ describe("context injection toggles vs backend", () => {
 
     // Switching the backend greys the tool-only rows immediately, before
     // anything is saved.
-    fireEvent.click(screen.getByRole("button", { name: "custom-bare" }));
+    fireEvent.click(screen.getByRole("button", { name: "Direct HTTP" }));
     await waitFor(() => expect(screen.getByLabelText(LABELS.attachments)).toBeDisabled());
     expect(screen.getByLabelText(LABELS.status)).toBeEnabled();
 
     // Switching back must bring the stored values back untouched — the
     // grey-out is display-only and never rewrote disabledInjections.
-    fireEvent.click(screen.getByRole("button", { name: "claude" }));
+    fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
     await waitFor(() => expect(screen.getByLabelText(LABELS.attachments)).toBeEnabled());
     expect(screen.getByLabelText(LABELS.attachments)).toBeChecked();
     expect(screen.getByLabelText(LABELS.credentials)).not.toBeChecked();

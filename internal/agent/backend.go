@@ -217,11 +217,10 @@ func backendSupportsSessionKey(b ChatBackend) bool {
 		return false
 	}
 	switch b.Name() {
-	case ToolClaude, ToolCustomClaude, ToolCodex, ToolCustomCodex, ToolGrok, ToolGeminiAPI, ToolCustomOpenCode, ToolGeminiAgy:
+	case ToolClaude, ToolCustomClaude, ToolCodex, ToolCustomCodex, ToolGrok, ToolPi, ToolGeminiAgy:
 		// gemini-agy stores its conversation id per key under
 		// agentDir/.agy/threads.
-		// gemini keeps the same per-key ref layout as grok under
-		// agentDir/.opencode-home/kojo/threads.
+		// pi stores per-key session refs under agentDir/.pi-home/kojo/threads.
 		// custom-claude delegates to ClaudeBackend.Chat and custom-codex to
 		// CodexBackend.Chat; codex stores a deterministic per-key thread ref
 		// under agentDir/.codex/threads, and grok the equivalent under
@@ -302,7 +301,7 @@ func backendLoadsClaudeSkills(tool string) bool {
 // offers a switch it cannot fulfil.
 func backendSupportsDeviceSwitch(tool string) bool {
 	switch NormalizeToolName(tool) {
-	case ToolClaude, ToolCustomClaude, ToolGrok, ToolCodex, ToolCustomCodex, ToolGeminiAPI, ToolCustomOpenCode:
+	case ToolClaude, ToolCustomClaude, ToolGrok, ToolCodex, ToolCustomCodex, ToolPi:
 		return true
 	default:
 		return false

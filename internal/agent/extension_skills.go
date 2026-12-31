@@ -68,8 +68,8 @@ func extensionSkillRoot(tool string) string {
 		return ".claude"
 	case ToolCodex, ToolCustomCodex:
 		return ".codex"
-	case ToolGeminiAPI, ToolCustomOpenCode:
-		return ".opencode"
+	case ToolPi:
+		return ".pi"
 	case ToolGeminiAgy:
 		// agy reads workspace skills from <cwd>/.agents/skills.
 		return ".agents"
@@ -101,16 +101,19 @@ func SyncExtensionSkillsForTool(agentID, tool string, logger *slog.Logger) {
 	// concurrent tool switch cannot interleave with this sweep.
 	unlock := lockDeviceSwitchSkill(agentID)
 	defer unlock()
-	if isOpenCodeTool(tool) {
-		// Copies kojo installed for the pre-OpenCode gemini backend
-		// (marker-owned only; hand-written skills stay).
+	if isPiTool(tool) {
+		// Sweep marker-owned skills left by the retired gemini-cli and OpenCode backends.
 		syncExtensionSkills(filepath.Join(agentDir(agentID), legacyGeminiSkillRoot, "skills"), nil, logger)
+		syncExtensionSkills(filepath.Join(agentDir(agentID), legacyOpenCodeSkillRoot, "skills"), nil, logger)
 	}
 	syncExtensionSkills(filepath.Join(agentDir(agentID), root, "skills"), want, logger)
 }
 
-// legacyGeminiSkillRoot is where the gemini-cli backend installed skills.
-const legacyGeminiSkillRoot = ".gemini"
+// legacyGeminiSkillRoot / legacyOpenCodeSkillRoot are where retired backends installed skills.
+const (
+	legacyGeminiSkillRoot   = ".gemini"
+	legacyOpenCodeSkillRoot = ".opencode"
+)
 
 // syncExtensionSkills is the lock-free core, split out so tests can
 // drive it against a temp directory.

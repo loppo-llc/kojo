@@ -16,7 +16,14 @@ import { useT } from "../../lib/i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { SlackMigrationNotice, useSlackMigration } from "./SlackMigrationNotice";
-import { modelsForTool, supportsEffort, type EffortLevel } from "../../lib/toolModels";
+import {
+  inferPiProviderMode,
+  modelsForTool,
+  piModelsForProvider,
+  supportsEffort,
+  type EffortLevel,
+  type PiProviderMode,
+} from "../../lib/toolModels";
 import { useCustomModels } from "./fields/useCustomModels";
 import { PersonaField } from "./fields/PersonaField";
 import { ToolPicker } from "./fields/ToolPicker";
@@ -160,6 +167,7 @@ export function AgentSettings() {
   const [maxOutputTokens, setMaxOutputTokens] = useState(0);
   const [responseLanguage, setResponseLanguage] = useState("");
   const [tool, setTool] = useState("");
+  const [piProvider, setPiProvider] = useState<PiProviderMode>("anthropic");
   const [customBaseURL, setCustomBaseURL] = useState("http://localhost:8080");
   const [customAPIKey, setCustomAPIKey] = useState("");
   const [customAPIKeyConfigured, setCustomAPIKeyConfigured] = useState(false);
@@ -393,7 +401,8 @@ export function AgentSettings() {
     setMaxOutputTokens(a.maxOutputTokens ?? 0);
     setResponseLanguage(a.responseLanguage ?? "");
     setTool(a.tool);
-    setCustomBaseURL(a.customBaseURL ?? "http://localhost:8080");
+    setPiProvider(inferPiProviderMode(a.model, a.customBaseURL ?? ""));
+    setCustomBaseURL(a.tool === "pi" ? (a.customBaseURL ?? "") : (a.customBaseURL ?? "http://localhost:8080"));
     setThinkingMode(a.thinkingMode ?? "");
     setWorkDir(a.workDir ?? "");
     setCronExpr(a.cronExpr ?? "");
@@ -609,9 +618,11 @@ export function AgentSettings() {
     };
   }, [id, agent?.nextCronAt]);
 
+  const isPiCustom = tool === "pi" && piProvider === "custom";
+  const usesCustomURL = usesCustomBaseURL(tool, isPiCustom ? (customBaseURL || "custom") : "");
   const isCustomClaude = tool === "custom-claude" || tool === "custom";
   const isKeyOptionalCustom = tool === "custom-bare" || tool === "custom-codex" || tool === "llama.cpp" ||
-    (tool === "custom-opencode" && isLocalOpenCodeBaseURL(customBaseURL));
+    (isPiCustom && isLocalOpenCodeBaseURL(customBaseURL));
   useEffect(() => {
     if (!isCustomClaude) setCustomNoAuth(false);
   }, [isCustomClaude]);
@@ -692,7 +703,7 @@ export function AgentSettings() {
       // PATCH has persisted its Base URL. The credential endpoint binds the
       // key to that saved URL, but this sequencing remains one user-visible
       // Save operation rather than leaking the storage split into the UI.
-      const pendingCustomAPIKey = usesCustomBaseURL(tool) ? customAPIKey.trim() : "";
+      const pendingCustomAPIKey = usesCustomURL ? customAPIKey.trim() : "";
       // cronMessage and userContext live in separate workspace files
       // (checkin.md, user.md) — they're persisted via dedicated
       // endpoints, NOT the agents PATCH. Dirty detection compares the
@@ -714,7 +725,7 @@ export function AgentSettings() {
       const statusDirty = statusContent !== loadedStatus && !statusIsDefault;
       const anchorDirty = anchorContent !== loadedAnchor;
       const customURLChanged =
-        usesCustomBaseURL(tool) &&
+        usesCustomURL &&
         customBaseURL.trim() !== (agent?.customBaseURL ?? "").trim();
 
       // A key replacement against an unchanged endpoint is a credential-only
@@ -1339,8 +1350,9 @@ export function AgentSettings() {
       (supportsCodexFast(tool) && codexFast !== (agent.codexFast ?? false)) ||
       (supportsMaxOutputTokens(tool) && maxOutputTokens !== (agent.maxOutputTokens ?? 0)) ||
       tool.trim() !== agent.tool ||
-      (usesCustomBaseURL(tool) &&
-        customBaseURL.trim() !== (agent.customBaseURL ?? "http://localhost:8080")) ||
+      (tool === "pi"
+        ? (isPiCustom ? customBaseURL.trim() : "") !== (agent.customBaseURL ?? "").trim()
+        : usesCustomURL && customBaseURL.trim() !== (agent.customBaseURL ?? "http://localhost:8080")) ||
       (tool === "custom-bare" && thinkingMode !== (agent.thinkingMode ?? "")) ||
       responseLanguage.trim() !== (agent.responseLanguage ?? "") ||
       workDir.trim() !== (agent.workDir ?? "") ||
@@ -1365,7 +1377,7 @@ export function AgentSettings() {
       (statusContent !== loadedStatus && !statusIsDefault) ||
       anchorContent !== loadedAnchor);
   const dirty =
-    nonSecretDirty || (!!agent && usesCustomBaseURL(tool) && !!customAPIKey.trim());
+    nonSecretDirty || (!!agent && usesCustomURL && !!customAPIKey.trim());
 
   // Rehydrate every form field from the persisted agent row / loaded
   // workspace-file snapshots, dropping unsaved edits.
@@ -1709,11 +1721,14 @@ export function AgentSettings() {
               setModel={setModel}
               effort={effort}
               setEffort={setEffort}
+              piProvider={piProvider}
+              setPiProvider={setPiProvider}
+              setCustomBaseURL={setCustomBaseURL}
             />
 
-            {usesCustomBaseURL(tool) && (
+            {usesCustomURL && (
               <div className="space-y-4">
-                {tool === "custom-opencode" ? (
+                {isPiCustom ? (
                   <CustomOpenCodeProviderField
                     baseURL={customBaseURL}
                     setBaseURL={setCustomBaseURL}
@@ -1730,7 +1745,7 @@ export function AgentSettings() {
                     />
                   </Field>
                 )}
-                <Field label={t("settings.customApiKey")} help={t(tool === "custom-opencode" ? "settings.customOpenCodeApiKeyHelp" : "settings.customApiKeyHelp")}>
+                <Field label={t("settings.customApiKey")} help={t(isPiCustom ? "settings.customOpenCodeApiKeyHelp" : "settings.customApiKeyHelp")}>
                   <div className="space-y-2">
                     <Input
                       mono
@@ -1742,7 +1757,7 @@ export function AgentSettings() {
                         if (e.target.value) setCustomNoAuth(false);
                       }}
                       disabled={customAPIKeySaving || saving || customNoAuthEnabled}
-                      placeholder={customAPIKeyConfigured ? t("settings.customApiKeyConfigured") : tool === "custom-opencode" ? "sk-…" : "sk-unsloth-…"}
+                      placeholder={customAPIKeyConfigured ? t("settings.customApiKeyConfigured") : isPiCustom ? "sk-…" : "sk-unsloth-…"}
                     />
                     <div className="flex items-center gap-2">
                       {customAPIKeyConfigured && (
@@ -1782,7 +1797,17 @@ export function AgentSettings() {
               setModel={setModel}
               effort={effort}
               setEffort={setEffort}
-              models={needsCustomURL ? customModels : modelsForTool(tool)}
+              models={
+                tool === "pi"
+                  ? isPiCustom
+                    ? needsCustomURL
+                      ? customModels
+                      : []
+                    : piModelsForProvider(piProvider)
+                  : needsCustomURL
+                    ? customModels
+                    : modelsForTool(tool)
+              }
               disabled={needsCustomURL && customModelsStatus !== "success" && customModelsStatus !== "error"}
             />
 
@@ -1806,7 +1831,7 @@ export function AgentSettings() {
               </p>
             )}
 
-            <EffortPicker tool={tool} effort={effort} setEffort={setEffort} model={model} />
+            {!isPiCustom && <EffortPicker tool={tool} effort={effort} setEffort={setEffort} model={model} />}
 
             {supportsMaxOutputTokens(tool) && (
               <Field label={t("settings.maxOutputTokens")} help={t("settings.maxOutputTokensDesc")}>
@@ -1817,7 +1842,7 @@ export function AgentSettings() {
                     max={GEMINI_MAX_OUTPUT_TOKENS_LIMIT}
                     step={1}
                     value={maxOutputTokens > 0 ? String(maxOutputTokens) : ""}
-                    placeholder={String(defaultMaxOutputTokensFor(tool))}
+                    placeholder={String(defaultMaxOutputTokensFor(tool, model, isPiCustom ? customBaseURL : ""))}
                     aria-label={t("settings.maxOutputTokens")}
                     onChange={(e) => {
                       // Empty / invalid = server default (0).

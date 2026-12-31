@@ -34,31 +34,27 @@ func serveKeyFIFO(path, key string, maxWait time.Duration, logger *slog.Logger) 
 		for {
 			fi, err := os.Lstat(path)
 			if err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
-				return // removed or replaced: nothing to serve
+				return
 			}
-			// O_NOFOLLOW + an fstat of the opened descriptor: the path
-			// could be swapped for a link or a regular file between the
-			// Lstat above and the open, and the key must only ever go
-			// into the FIFO kojo created.
 			f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 			if err == nil {
 				if ofi, serr := f.Stat(); serr != nil || ofi.Mode()&os.ModeNamedPipe == 0 || !os.SameFile(fi, ofi) {
 					f.Close()
 					if logger != nil {
-						logger.Warn("gemini PTY: key fifo replaced before handoff; not serving the key")
+						logger.Warn("pi PTY: key fifo replaced before handoff; not serving the key")
 					}
 					return
 				}
 				_, werr := f.WriteString(key + "\n")
 				f.Close()
 				if werr != nil && logger != nil {
-					logger.Warn("gemini PTY: key handoff failed", "err", werr)
+					logger.Warn("pi PTY: key handoff failed", "err", werr)
 				}
 				return
 			}
 			if !errors.Is(err, syscall.ENXIO) {
 				if logger != nil {
-					logger.Warn("gemini PTY: key fifo open failed", "err", err)
+					logger.Warn("pi PTY: key fifo open failed", "err", err)
 				}
 				return
 			}

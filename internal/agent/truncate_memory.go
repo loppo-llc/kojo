@@ -258,10 +258,10 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 		// symlinked state dir fails cleanly and the user can fix it and retry
 		// the rewind on the same message.
 		codexRefDir := codexThreadRefDir(agentID)
-		if serr := geminiRefuseSymlinks(
+		if serr := piRefuseSymlinks(
 			filepath.Dir(grokSessionIDFile(dir)),
 			filepath.Dir(codexRefDir), codexRefDir,
-			openCodeHome(dir), geminiKojoDir(dir),
+			piHome(dir), piKojoDir(piHome(dir)),
 		); serr != nil {
 			return nil, fmt.Errorf("rewind: refusing symlinked state: %w", serr)
 		}
@@ -310,6 +310,7 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 		m.closeClaudeSessionSync(agentID)
 	}
 	m.closeAgySessionSync(agentID)
+	m.closePiSessionSync(agentID)
 
 	// 2. Claude session JSONL files. Best-effort: a per-file failure is
 	//    logged but does not abort the whole truncation, since the DB
@@ -365,21 +366,18 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 	res.CodexSessionFilesRemoved = codexFilesRm
 	res.CodexThreadsRemoved = codexThreadsRm
 
-	// 2d. Gemini (OpenCode) sessions. Dropped wholesale like codex:
-	//     kojo cannot cut an OpenCode session at a transcript turn
-	//     boundary, so the next turn opens a fresh session bootstrapped
-	//     from the (already truncated) transcript. No-op for other tools.
-	//     A rewind drops only the main session ref: the session DB is
-	//     shared with keyed sessions that may be mid-turn.
-	clearGemini := clearGeminiSessionCounted
+	// 2d. Pi sessions (.pi-home/sessions/*.jsonl). Dropped wholesale like codex
+	//     so the next turn starts a clean Pi session bootstrapped from the
+	//     already-truncated transcript.
+	clearPi := clearPiSessionCounted
 	if opts.mainOnly {
-		clearGemini = clearGeminiMainSessionCounted
+		clearPi = clearPiMainSessionCounted
 	}
-	if geminiFilesRm, gerr := clearGemini(agentID); gerr != nil {
-		m.logger.Warn("truncate: gemini session partial failure", "agent", agentID, "err", gerr)
-		recordSessionErr(gerr)
-	} else if geminiFilesRm > 0 {
-		m.logger.Info("truncate: gemini sessions cleared", "agent", agentID, "files", geminiFilesRm)
+	if piFilesRm, perr := clearPi(agentID); perr != nil {
+		m.logger.Warn("truncate: pi session partial failure", "agent", agentID, "err", perr)
+		recordSessionErr(perr)
+	} else if piFilesRm > 0 {
+		m.logger.Info("truncate: pi sessions cleared", "agent", agentID, "files", piFilesRm)
 	}
 
 	// 2e. agy (gemini-agy). The main conversation is cut at a turn

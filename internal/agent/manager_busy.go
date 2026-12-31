@@ -449,7 +449,7 @@ const steerHandleWait = 30 * time.Second
 // grok, which has no stdin channel) never does.
 func backendSupportsSteer(tool string) bool {
 	switch NormalizeToolName(tool) {
-	case ToolClaude, ToolCustomClaude, ToolCodex, ToolCustomCodex:
+	case ToolClaude, ToolCustomClaude, ToolCodex, ToolCustomCodex, ToolPi:
 		return true
 	default:
 		return false

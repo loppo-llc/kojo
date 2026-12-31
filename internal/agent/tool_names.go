@@ -2,8 +2,8 @@ package agent
 
 // Backend tool identifiers stored in Agent.Tool and accepted by the API.
 //
-// The three "custom-*" backends all talk to a user-supplied endpoint
-// (Agent.CustomBaseURL) but differ in what drives the conversation:
+// The "custom-*" backends talk to a user-supplied endpoint
+// (Agent.CustomBaseURL) and differ in what drives the conversation:
 //
 //   - ToolCustomClaude: the claude CLI with ANTHROPIC_BASE_URL pointed at an
 //     Anthropic Messages API compatible server. Full tools / sessions / skills.
@@ -12,50 +12,45 @@ package agent
 //   - ToolCustomBare:   kojo speaks OpenAI-compatible HTTP to the endpoint
 //     directly, with no CLI in between. No tools, no session, no skills —
 //     every turn is a stateless [system, user] request.
+//
+// ToolPi drives the Pi coding agent CLI (`pi`, @earendil-works/pi-coding-agent)
+// over RPC mode for API-key backed providers: Anthropic, Google Gemini, and
+// whitelisted OpenAI-compatible custom providers (when Agent.CustomBaseURL is
+// set to a preset in pi_presets.go).
 const (
 	ToolClaude = "claude"
 	ToolCodex  = "codex"
 	ToolGrok   = "grok"
-	// ToolGeminiAPI runs Gemini models through OpenCode with a Gemini API
-	// key. It was called "gemini" until ToolGeminiAgy was added.
-	ToolGeminiAPI = "gemini-api"
+	// ToolPi runs API-key backed models (Anthropic, Google Gemini, and
+	// whitelisted custom OpenAI-compatible providers) through Pi (`pi`).
+	ToolPi = "pi"
 	// ToolGeminiAgy drives the Antigravity CLI (`agy`, the successor of
 	// Google's gemini-cli), signed in with the operator's Google account.
 	ToolGeminiAgy    = "gemini-agy"
 	ToolCustomClaude = "custom-claude"
 	ToolCustomCodex  = "custom-codex"
 	ToolCustomBare   = "custom-bare"
-	// ToolCustomOpenCode drives OpenCode (like ToolGeminiAPI) against one of
-	// the whitelisted OpenAI-compatible providers in opencode_presets.go;
-	// Agent.CustomBaseURL holds the chosen preset's base URL.
-	ToolCustomOpenCode = "custom-opencode"
 )
 
-// isOpenCodeTool reports whether the backend runs OpenCode and therefore
-// owns the agent's .opencode-home (sessions, refs, skills).
-func isOpenCodeTool(tool string) bool {
-	switch NormalizeToolName(tool) {
-	case ToolGeminiAPI, ToolCustomOpenCode:
-		return true
-	}
-	return false
+// isPiTool reports whether the backend runs Pi (`pi`) and therefore owns
+// the agent's .pi-home (sessions, refs, skills).
+func isPiTool(tool string) bool {
+	return NormalizeToolName(tool) == ToolPi
 }
 
-// legacyToolNames maps the pre-rename identifiers onto their current
-// equivalents. "custom" and "llama.cpp" were renamed because neither name
-// said which CLI (if any) actually drives the turn — the whole point of the
-// custom-{claude,codex,bare} split.
+// legacyToolNames maps pre-rename / retired identifiers onto their current
+// equivalents. Old values are still accepted on the API and migrated on the
+// store's read path (normalizeAgent), so existing agents keep working without
+// a manual migration step.
 //
-// Old values are still accepted on the API and migrated on the store's read
-// path (normalizeAgent), so agents created before the rename keep working
-// without a data migration step.
-//
-// "gemini" became "gemini-api" when the Antigravity-backed "gemini-agy"
-// was added, so the bare name could not be mistaken for either.
+// "gemini", "gemini-api", and "custom-opencode" all migrated onto ToolPi when
+// kojo replaced OpenCode with Pi.
 var legacyToolNames = map[string]string{
-	"custom":    ToolCustomClaude,
-	"llama.cpp": ToolCustomBare,
-	"gemini":    ToolGeminiAPI,
+	"custom":          ToolCustomClaude,
+	"llama.cpp":       ToolCustomBare,
+	"gemini":          ToolPi,
+	"gemini-api":      ToolPi,
+	"custom-opencode": ToolPi,
 }
 
 // NormalizeToolName rewrites a legacy tool identifier to its current name.
@@ -69,12 +64,11 @@ func NormalizeToolName(tool string) string {
 }
 
 // ToolRequiresCustomBaseURL reports whether the backend cannot run without
-// Agent.CustomBaseURL. All three custom-* backends target a user-supplied
-// endpoint, so an empty base URL is a configuration error rather than a
-// runtime fallback.
+// Agent.CustomBaseURL. ToolPi accepts an optional CustomBaseURL (empty means
+// built-in Anthropic / Google; non-empty selects a whitelisted custom preset).
 func ToolRequiresCustomBaseURL(tool string) bool {
 	switch NormalizeToolName(tool) {
-	case ToolCustomClaude, ToolCustomCodex, ToolCustomBare, ToolCustomOpenCode:
+	case ToolCustomClaude, ToolCustomCodex, ToolCustomBare:
 		return true
 	default:
 		return false

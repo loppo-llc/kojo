@@ -527,18 +527,18 @@ func New(cfg Config) *Server {
 	if baseURL := os.Getenv("CUSTOM_API_BASE_URL"); baseURL != "" {
 		sessMgr.SetCustomBaseURL(baseURL)
 	}
-	// gemini PTY sessions (OpenCode TUI) start only through the agent
-	// package's isolated launcher (kojo-managed OpenCode home + key via
-	// env); without an agent manager session.Manager refuses the tool.
+	// pi PTY sessions (Pi TUI) start only through the agent package's isolated
+	// launcher (kojo-managed Pi home + key via FIFO); without an agent manager
+	// session.Manager refuses the tool.
 	if am := cfg.AgentManager; am != nil {
-		sessMgr.SetToolLauncher("gemini-api", func(req session.ToolLaunchRequest) (session.ToolLaunch, error) {
-			path, args, cleanup, err := am.GeminiPTYLaunch(req.ToolPath, req.WorkDir, req.Args)
+		sessMgr.SetToolLauncher("pi", func(req session.ToolLaunchRequest) (session.ToolLaunch, error) {
+			path, args, cleanup, err := am.PiPTYLaunch(req.ToolPath, req.WorkDir, req.Args)
 			if err != nil {
 				return session.ToolLaunch{}, err
 			}
 			return session.ToolLaunch{Path: path, Args: args, Cleanup: cleanup}, nil
 		})
-		sessMgr.SetToolReaper("gemini-api", am.GeminiPTYReap)
+		sessMgr.SetToolReaper("pi", am.PiPTYReap)
 	}
 
 	s := &Server{

@@ -278,6 +278,24 @@ func loadGeminiAPIKey(creds *CredentialStore) (string, error) {
 	return key, nil
 }
 
+// LoadAnthropicAPIKey loads the Anthropic API key used by Pi's anthropic
+// provider.
+// Priority: 1) encrypted credential store (provider "anthropic"),
+// 2) ANTHROPIC_API_KEY environment variable.
+func LoadAnthropicAPIKey(creds *CredentialStore) (string, error) {
+	if creds != nil {
+		if key, err := creds.GetToken("anthropic", "", "", "api_key"); err == nil {
+			if key = strings.TrimSpace(key); key != "" {
+				return key, nil
+			}
+		}
+	}
+	if key := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")); key != "" {
+		return key, nil
+	}
+	return "", fmt.Errorf("Anthropic API key not configured (check Settings > API keys or ANTHROPIC_API_KEY)")
+}
+
 // LoadOpenAIAPIKey loads the OpenAI API key used by GPT Image models.
 // Priority: 1) encrypted credential store (provider "openai"),
 // 2) OPENAI_API_KEY environment variable.

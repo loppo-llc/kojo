@@ -1032,6 +1032,10 @@ func (st *agentStore) normalizeAgent(a *Agent) {
 	// a peer still running an older kojo build can continue to read it.
 	if migrated := NormalizeToolName(a.Tool); migrated != a.Tool {
 		st.logger.Debug("migrated legacy tool name", "agent", a.ID, "from", a.Tool, "to", migrated)
+		// Preserve legacy gemini / gemini-api default model before moving to ToolPi.
+		if (a.Tool == "gemini" || a.Tool == "gemini-api") && a.Model == "" && a.CustomBaseURL == "" {
+			a.Model = GeminiDefaultModel
+		}
 		a.Tool = migrated
 	}
 

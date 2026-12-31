@@ -15,7 +15,7 @@ const modelSwitchSkillDirName = "kojo-switch-model"
 
 // modelSwitchSkillRoots lists every directory a backend reads skills from.
 // The other built-in skills (kojo-tts-speak) share it.
-var modelSwitchSkillRoots = []string{".claude", ".codex", ".opencode", ".agents"}
+var modelSwitchSkillRoots = []string{".claude", ".codex", ".pi", ".opencode", ".agents"}
 
 const modelSwitchSkillHeader = `---
 name: kojo-switch-model
