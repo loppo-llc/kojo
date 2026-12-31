@@ -100,6 +100,9 @@ func (s *Server) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	chatStarted, unwatchChat := s.agents.WatchChatStart(agentID)
 	defer unwatchChat()
 
+	directMsgs, unwatchDirect := s.agents.WatchDirectMessages(agentID)
+	defer unwatchDirect()
+
 	// Channel for client messages (read goroutine → main loop)
 	clientMsgs := make(chan agentWSClientMsg, 8)
 
@@ -226,6 +229,10 @@ func (s *Server) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			if event.Type == "done" || event.Type == "error" {
 				bgEvents = nil // terminal event, stop reading
 			}
+		case dm := <-directMsgs:
+			if dm != nil {
+				_ = writeJSON(ctx, conn, agent.ChatEvent{Type: "message", Message: dm})
+			}
 		case <-chatStarted:
 			// A new chat was started (e.g. by cron or notification) while idle.
 			if bgEvents != nil {
@@ -330,7 +337,7 @@ func (s *Server) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				}()
 
 				// Stream events to client, while also listening for abort
-				s.streamAgentEvents(ctx, conn, events, agentID, clientMsgs, heartbeat)
+				s.streamAgentEvents(ctx, conn, events, agentID, clientMsgs, directMsgs, heartbeat)
 
 			case "steer":
 				if msg.Content == "" {
@@ -385,6 +392,7 @@ func (s *Server) streamAgentEvents(
 	events <-chan agent.ChatEvent,
 	agentID string,
 	clientMsgs <-chan agentWSClientMsg,
+	directMsgs <-chan *agent.Message,
 	heartbeat *time.Ticker,
 ) {
 	for {
@@ -403,6 +411,13 @@ func (s *Server) streamAgentEvents(
 			if err := writeJSON(ctx, conn, agentHeartbeatMsg()); err != nil {
 				drainEventsAsync(events)
 				return
+			}
+		case dm := <-directMsgs:
+			if dm != nil {
+				if err := writeJSON(ctx, conn, agent.ChatEvent{Type: "message", Message: dm}); err != nil {
+					drainEventsAsync(events)
+					return
+				}
 			}
 		case event, ok := <-events:
 			if !ok {

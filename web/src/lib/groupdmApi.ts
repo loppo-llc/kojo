@@ -42,6 +42,11 @@ export interface GroupMember {
   digestWindow?: number;
 }
 
+export interface GroupActiveAgent {
+  agentId: string;
+  agentName: string;
+}
+
 export interface GroupMessage {
   id: string;
   agentId: string;
@@ -147,9 +152,15 @@ export const groupdmApi = {
   messages: (id: string, limit = 50, before?: string) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (before) params.set("before", before);
-    return get<{ messages: GroupMessage[]; hasMore: boolean }>(
-      `/api/v1/groupdms/${id}/messages?${params}`,
-    ).then((r) => ({ messages: r.messages ?? [], hasMore: r.hasMore ?? false }));
+    return get<{
+      messages: GroupMessage[];
+      hasMore: boolean;
+      activeAgents?: GroupActiveAgent[];
+    }>(`/api/v1/groupdms/${id}/messages?${params}`).then((r) => ({
+      messages: r.messages ?? [],
+      hasMore: r.hasMore ?? false,
+      activeAgents: r.activeAgents ?? [],
+    }));
   },
 
   postMessage: (groupId: string, agentId: string, content: string) =>

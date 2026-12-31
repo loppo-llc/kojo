@@ -309,6 +309,7 @@ func (m *Manager) truncateMemory(agentID string, since time.Time, fromMsgID stri
 	} else {
 		m.closeClaudeSessionSync(agentID)
 	}
+	m.closeAgySessionSync(agentID)
 
 	// 2. Claude session JSONL files. Best-effort: a per-file failure is
 	//    logged but does not abort the whole truncation, since the DB

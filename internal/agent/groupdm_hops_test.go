@@ -106,7 +106,7 @@ func TestGroupDMManager_PostMessage_HopAndMentionsPersisted(t *testing.T) {
 
 	// Notification-triggered turn: hop = trigger + 1.
 	gdm.notifyMu.Lock()
-	gdm.triggerHop["ag_bob"] = triggerHopEntry{hop: 2}
+	gdm.triggerHop[triggerHopKey(g.ID, "ag_bob")] = triggerHopEntry{hop: 2}
 	gdm.notifyMu.Unlock()
 	msg2, err := gdm.PostMessage(context.Background(), g.ID, "ag_bob", "reply", msg.ID, false)
 	if err != nil {
@@ -149,7 +149,7 @@ func TestGroupDMManager_HopLimitSuppressesAgentFanout(t *testing.T) {
 	// Alice posts from a notification-triggered turn (trigger hop 0), so
 	// the message lands at hop 1 == maxHops → agent fan-out suppressed.
 	gdm.notifyMu.Lock()
-	gdm.triggerHop["ag_alice"] = triggerHopEntry{hop: 0}
+	gdm.triggerHop[triggerHopKey(g.ID, "ag_alice")] = triggerHopEntry{hop: 0}
 	gdm.notifyMu.Unlock()
 	msg, err := gdm.PostMessage(context.Background(), g.ID, "ag_alice", "capped", "", true)
 	if err != nil {
@@ -173,7 +173,7 @@ func TestGroupDMManager_HopLimitSuppressesAgentFanout(t *testing.T) {
 
 	// Control: a fresh-turn post (hop 0 < maxHops 1) does fan out.
 	gdm.notifyMu.Lock()
-	delete(gdm.triggerHop, "ag_alice")
+	delete(gdm.triggerHop, triggerHopKey(g.ID, "ag_alice"))
 	gdm.notifyMu.Unlock()
 	if _, err := gdm.PostMessage(context.Background(), g.ID, "ag_alice", "fresh", msg.ID, true); err != nil {
 		t.Fatal(err)

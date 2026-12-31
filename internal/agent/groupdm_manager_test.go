@@ -77,15 +77,27 @@ func newTestManager(t *testing.T) *Manager {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	m := &Manager{
-		agents:     make(map[string]*Agent),
-		backends:   make(map[string]ChatBackend),
-		store:      st,
-		logger:     logger,
-		busy:       make(map[string]busyEntry),
-		resetting:  make(map[string]bool),
-		editing:    make(map[string]bool),
-		profileGen: make(map[string]bool),
-		memIndexes: make(map[string]*MemoryIndex),
+		agents:             make(map[string]*Agent),
+		backends:           make(map[string]ChatBackend),
+		store:              st,
+		logger:             logger,
+		busy:               make(map[string]busyEntry),
+		resetting:          make(map[string]bool),
+		switching:          make(map[string]bool),
+		notifying:          make(map[string]int),
+		preparing:          make(map[string]int),
+		mutating:           make(map[string]int),
+		editing:            make(map[string]bool),
+		profileGen:         make(map[string]bool),
+		memIndexes:         make(map[string]*MemoryIndex),
+		chatWatchers:       make(map[string]map[*chatWatcher]struct{}),
+		oneShotCancels:     make(map[string]map[int64]context.CancelCauseFunc),
+		oneShotSessions:    make(map[string]map[int64]string),
+		oneShotOrigins:     make(map[string]map[int64]string),
+		oneShotHandoffCaps: make(map[string]map[int64]string),
+		oneShotArmed:       make(map[string]map[int64]time.Time),
+		oneShotDone:        make(map[string]map[int64]chan struct{}),
+		oneShotSteers:      make(map[string]SteerFunc),
 	}
 	_ = tmp // tmp is captured by t.Setenv via configdir.Path() resolution
 	return m

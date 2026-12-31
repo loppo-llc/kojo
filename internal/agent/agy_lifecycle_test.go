@@ -366,13 +366,14 @@ func TestAgyChatSupersededErrorStatus(t *testing.T) {
 	if err := os.WriteFile(stream, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\ncat > /dev/null\ncat " + stream + "\n"
+	script := "#!/bin/sh\nwhile IFS= read -r _line; do\ncat " + stream + "\ndone\n"
 	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	b := NewAgyBackend(silentLogger())
+	t.Cleanup(b.CloseAllSessionsSync)
 	agent := &Agent{ID: "ag_agystale"}
 	run := func() ChatEvent {
 		t.Helper()

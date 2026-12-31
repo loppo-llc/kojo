@@ -39,6 +39,7 @@ func pairedExternal(t *testing.T) (*Server, http.Handler, *agent.GroupDM, string
 			t.Errorf("drain async notification turns: %v", err)
 		}
 		srv.agents.CloseAllClaudeSessionsSync()
+		srv.agents.CloseAllAgySessionsSync()
 	})
 	created := ownerCall(t, srv.handleCreateExternalAgent, "POST", `{"name":"Bot A","ratePerMin":3}`, nil)
 	id := created["id"].(string)

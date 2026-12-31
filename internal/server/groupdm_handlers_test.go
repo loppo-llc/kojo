@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/loppo-llc/kojo/internal/agent"
 	"github.com/loppo-llc/kojo/internal/auth"
@@ -418,4 +419,60 @@ func TestMarkGroupReadPersistsCursor(t *testing.T) {
 	if got := agentUnread(m1.ID); got != 1 {
 		t.Fatalf("agent unread (after=m1) = %d, want 1", got)
 	}
+}
+
+func TestHandleGetGroupMessages_IncludesActiveAgents(t *testing.T) {
+	srv, gdm, group, _ := newGroupDMHandlerTestServer(t)
+	aliceID := group.Members[0].AgentID
+	bobID := group.Members[1].AgentID
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	gdm.SetOneShotForTesting(func(ctx context.Context, agentID, userMessage string, opts agent.OneShotOpts) (<-chan agent.ChatEvent, error) {
+		ch := make(chan agent.ChatEvent, 1)
+		if agentID == aliceID {
+			close(started)
+		}
+		go func() {
+			<-release
+			ch <- agent.ChatEvent{Type: "done"}
+			close(ch)
+		}()
+		return ch, nil
+	})
+
+	if _, err := gdm.PostMessage(context.Background(), group.ID, bobID, "hi @Alice", "", true); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+
+	fetch := func() []agent.GroupActiveAgent {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/groupdms/"+group.ID+"/messages", nil)
+		req.SetPathValue("id", group.ID)
+		rr := httptest.NewRecorder()
+		srv.handleGetGroupMessages(rr, authedRequest(req, auth.Principal{Role: auth.RoleOwner}))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+		}
+		var resp struct {
+			ActiveAgents []agent.GroupActiveAgent `json:"activeAgents"`
+		}
+		readJSONResponse(t, rr, &resp)
+		return resp.ActiveAgents
+	}
+
+	got := fetch()
+	if len(got) != 1 || got[0].AgentID != aliceID || got[0].AgentName != "Alice" {
+		t.Fatalf("activeAgents while running = %+v, want [%s/Alice]", got, aliceID)
+	}
+
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(fetch()) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("activeAgents did not clear after turn completed: %+v", fetch())
 }

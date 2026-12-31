@@ -45,6 +45,10 @@ func ParseWebUIThreadSessionKey(sessionKey string) (string, bool) {
 // ErrThreadNotFound is returned when a thread ID does not exist or was archived.
 var ErrThreadNotFound = errors.New("thread not found")
 
+// ErrThreadNotOwned is returned when an agent attempts to write into a thread
+// that belongs to a different agent.
+var ErrThreadNotOwned = errors.New("thread belongs to another agent")
+
 // Thread is a private human↔agent side conversation belonging to exactly one
 // agent. Unlike a GroupDM, it has no membership list, no agent-to-agent fan-out,
 // and is never exposed to agents as a group room.

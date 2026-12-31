@@ -1345,6 +1345,76 @@ func (m *ThreadManager) postThreadReply(threadID, agentID, content, model, effor
 	return m.postThreadReplyWithAttachments(threadID, agentID, content, model, effort, usage, thinking, toolUses, interrupted, "", nil, nil)
 }
 
+// AppendAssistantReport appends an assistant-authored completion report to an
+// existing thread owned by agentID without launching a new LLM turn.
+func (m *ThreadManager) AppendAssistantReport(threadID, agentID, content string) (*ThreadMessage, error) {
+	a, ok := m.lookupAgent(agentID)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrAgentNotFound, agentID)
+	}
+	if a.Archived {
+		return nil, fmt.Errorf("%w: %s", ErrAgentArchived, agentID)
+	}
+	m.mu.Lock()
+	th, err := m.liveThreadLocked(threadID)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	if th.AgentID != agentID {
+		m.mu.Unlock()
+		return nil, ErrThreadNotOwned
+	}
+	m.mu.Unlock()
+
+	msg, err := m.postThreadReply(threadID, agentID, content, a.Model, a.Effort, nil, "", nil, false)
+	if err != nil {
+		return nil, err
+	}
+	if m.OnThreadReply != nil {
+		cp := *msg
+		go m.OnThreadReply(agentID, threadID, &cp)
+	}
+	return msg, nil
+}
+
+// CreateReportThread creates a new WebUI thread for agentID, sets its title,
+// and appends an assistant-authored completion report without starting a turn.
+func (m *ThreadManager) CreateReportThread(ctx context.Context, agentID, title, content string) (*Thread, *ThreadMessage, error) {
+	th, err := m.Create(agentID)
+	if err != nil {
+		return nil, nil, err
+	}
+	finalTitle := strings.TrimSpace(sanitizeHeaderField(title))
+	if finalTitle == "" {
+		finalTitle = deriveReportThreadTitle(content)
+	}
+	if renamed, _, rerr := m.Rename(ctx, th.ID, finalTitle, ""); rerr == nil && renamed != nil {
+		th = renamed
+	}
+	msg, err := m.AppendAssistantReport(th.ID, agentID, content)
+	if err != nil {
+		_ = m.Delete(th.ID)
+		return nil, nil, err
+	}
+	return th, msg, nil
+}
+
+func deriveReportThreadTitle(content string) string {
+	for _, line := range strings.Split(content, "\n") {
+		s := strings.TrimSpace(strings.TrimLeft(line, "#*-• "))
+		if s == "" {
+			continue
+		}
+		runes := []rune(s)
+		if len(runes) > 40 {
+			return string(runes[:40]) + "…"
+		}
+		return s
+	}
+	return "報告"
+}
+
 func (m *ThreadManager) postThreadReplyWithAttachments(threadID, agentID, content, model, effort string, usage *Usage, thinking string, toolUses []ToolUse, interrupted bool, messageID string, attachments []MessageAttachment, onPersisted func()) (*ThreadMessage, error) {
 	var senderName string
 	if a, ok := m.lookupAgent(agentID); ok {

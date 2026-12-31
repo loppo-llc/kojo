@@ -2355,6 +2355,7 @@ const messages = {
   "gdm.archiveThread": { ja: "スレッドをアーカイブ", en: "Archive thread" },
   "gdm.deleteGroup": { ja: "グループを削除", en: "Delete group" },
   "gdm.replying": { ja: "返信中…", en: "replying…" },
+  "gdm.agentsReplying": { ja: "{names} が応答中…", en: "{names} replying…" },
   "gdm.compacting": { ja: "整理中…", en: "compacting…" },
   "gdm.interrupted": { ja: "中断", en: "interrupted" },
   "gdm.interruptedTitle": {

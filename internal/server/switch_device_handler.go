@@ -541,8 +541,14 @@ func (s *Server) handleAgentHandoffSwitch(w http.ResponseWriter, r *http.Request
 		// released (closeCallerKeyedSessionAfterTurn).
 		if selfCall && callerOneShot.SessionKey != "" {
 			s.agents.CloseClaudeSessionSyncExceptKeyed(agentID, callerOneShot.SessionKey)
+			s.agents.CloseAgySessionSync(agentID)
 		} else {
 			s.agents.CloseClaudeSessionSync(agentID)
+			if selfCall {
+				s.agents.CloseAgySessionAfterTurn(agentID)
+			} else {
+				s.agents.CloseAgySessionSync(agentID)
+			}
 		}
 		// Keyed sessions closed above report abandoned background tasks
 		// asynchronously (to a remote Hub for a holder). Deliver them while

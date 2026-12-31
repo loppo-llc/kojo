@@ -423,10 +423,15 @@ func (s *Server) handleGetGroupMessages(w http.ResponseWriter, r *http.Request) 
 	if msgs == nil {
 		msgs = []*agent.GroupMessage{}
 	}
+	activeAgents := s.groupdms.ActiveAgents(id)
+	if activeAgents == nil {
+		activeAgents = []agent.GroupActiveAgent{}
+	}
 	writeJSONResponse(w, http.StatusOK, map[string]any{
 		"messages":        msgs,
 		"hasMore":         hasMore,
 		"latestMessageId": latestID,
+		"activeAgents":    activeAgents,
 	})
 }
 
