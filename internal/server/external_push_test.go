@@ -263,6 +263,39 @@ func TestExternalPushTriggerFilters(t *testing.T) {
 	if hits.Load() != 1 {
 		t.Fatalf("hits = %d, want 1", hits.Load())
 	}
+
+	// 4) Non-mentioned in a 2-member (Direct) room while offline -> delivered
+	srv.enqueueExternalPush(id, agent.ExternalEvent{
+		Type:    agent.ExternalEventMessage,
+		GroupID: g.ID,
+		Direct:  true,
+		Message: &agent.GroupMessage{ID: "gm_4", AgentID: "user", Content: "direct room message without mention"},
+	})
+	select {
+	case <-received:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected push delivery for Direct room without mention")
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("hits = %d, want 2", hits.Load())
+	}
+
+	// 5) Direct room while online -> still respects onlyWhenOffline
+	st2, ok := srv.external.hub.subscribe(id)
+	if !ok {
+		t.Fatal("subscribe failed")
+	}
+	srv.enqueueExternalPush(id, agent.ExternalEvent{
+		Type:    agent.ExternalEventMessage,
+		GroupID: g.ID,
+		Direct:  true,
+		Message: &agent.GroupMessage{ID: "gm_5", AgentID: "user", Content: "direct while online"},
+	})
+	time.Sleep(100 * time.Millisecond)
+	if hits.Load() != 2 {
+		t.Fatalf("online agent triggered direct push: %d", hits.Load())
+	}
+	srv.external.hub.unsubscribe(id, st2)
 }
 
 func TestExternalPushRetryAndRateLimit(t *testing.T) {

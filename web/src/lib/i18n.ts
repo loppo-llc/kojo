@@ -2608,7 +2608,7 @@ const messages = {
     en: "Advanced / manual entry (Node ID / Refresh Token / VM ID)",
   },
   "xa.pushOnlyOffline": { ja: "未接続時のみ送信", en: "Only when offline" },
-  "xa.pushOnlyMentioned": { ja: "メンション時のみ送信", en: "Only when mentioned" },
+  "xa.pushOnlyMentioned": { ja: "メンション時のみ送信（2人部屋は常に送信）", en: "Only when mentioned (always in 2-member rooms)" },
   "xa.pushDebounceSec": { ja: "デバウンス (秒)", en: "Debounce (sec)" },
   "xa.pushMinIntervalSec": { ja: "最小間隔 (秒)", en: "Min interval (sec)" },
   "xa.pushMaxPerHour": { ja: "上限 (/時間)", en: "Max (/hour)" },

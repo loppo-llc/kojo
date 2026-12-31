@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -189,5 +190,63 @@ func TestExternalNotificationLabels(t *testing.T) {
 	ev := fb.got("xa_hermes")
 	if ev[len(ev)-1].Type != ExternalEventMemberRemoved {
 		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestExternalEventDirectFlag(t *testing.T) {
+	gdm, fb := setupExternalTest(t)
+
+	// 2-member room: Direct=true for both user posts and peer posts.
+	g2, err := gdm.CreateWithNotifyAs("two", []string{"ag_alice", "xa_hermes"}, 0, "", "", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u2, err := gdm.PostUserMessage(context.Background(), g2.ID, "hello without mention", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := fb.got("xa_hermes")
+	last := ev[len(ev)-1]
+	if last.Type != ExternalEventMessage || last.Message.ID != u2.ID || !last.Direct || last.Mentioned {
+		t.Fatalf("2-member user msg event = %+v, want Direct=true Mentioned=false", last)
+	}
+	raw, err := json.Marshal(last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"direct"`) || strings.Contains(string(raw), `"Direct"`) {
+		t.Fatalf("Direct must not appear in wire JSON: %s", raw)
+	}
+
+	if _, err := gdm.PostMessage(context.Background(), g2.ID, "ag_alice", "peer reply", u2.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	ev = fb.got("xa_hermes")
+	last = ev[len(ev)-1]
+	if !last.Direct {
+		t.Fatalf("2-member peer msg event = %+v, want Direct=true", last)
+	}
+
+	// 3-member room: Direct=false even though recipients (excluding sender) has length 2.
+	g3, err := gdm.CreateWithNotifyAs("three", []string{"ag_alice", "ag_bob", "xa_hermes"}, 0, "", "", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u3, err := gdm.PostUserMessage(context.Background(), g3.ID, "group hello", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev = fb.got("xa_hermes")
+	last = ev[len(ev)-1]
+	if last.Direct {
+		t.Fatalf("3-member user msg event = %+v, want Direct=false", last)
+	}
+	if _, err := gdm.PostMessage(context.Background(), g3.ID, "ag_alice", "group peer reply", u3.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	ev = fb.got("xa_hermes")
+	last = ev[len(ev)-1]
+	if last.Direct {
+		t.Fatalf("3-member peer msg event = %+v, want Direct=false", last)
 	}
 }

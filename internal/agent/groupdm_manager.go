@@ -1079,7 +1079,7 @@ func (m *GroupDMManager) postMessage(ctx context.Context, groupID, agentID, cont
 		m.logger.Info("groupdm agent fan-out suppressed (hop limit)",
 			"group", groupID, "message", msg.ID, "hop", msg.Hop, "maxHops", maxHops)
 	} else {
-		m.publishExternalMessage(groupID, msg, recipients)
+		m.publishExternalMessage(groupID, msg, recipients, len(memberIDs))
 		if notify {
 			for _, r := range recipients {
 				if IsExternalID(r.AgentID) {
@@ -1228,7 +1228,7 @@ func (m *GroupDMManager) PostUserMessage(ctx context.Context, groupID, content s
 	m.mu.Unlock()
 	m.touchStore(groupID, updatedAt)
 
-	m.publishExternalMessage(groupID, msg, recipients)
+	m.publishExternalMessage(groupID, msg, recipients, len(memberIDs))
 	if notify {
 		for _, r := range recipients {
 			if IsExternalID(r.AgentID) {

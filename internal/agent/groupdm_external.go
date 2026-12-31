@@ -58,6 +58,9 @@ type ExternalEvent struct {
 	GroupID   string        `json:"groupId"`
 	Message   *GroupMessage `json:"message,omitempty"`
 	Mentioned bool          `json:"mentioned,omitempty"`
+	// Direct is true when the room has at most 2 members (e.g. a 1-on-1 room),
+	// so mention-only outbound push filters still deliver.
+	Direct bool `json:"-"`
 }
 
 // ExternalBridge is implemented by the server. Implementations must not
@@ -117,12 +120,14 @@ func (m *GroupDMManager) publishExternal(externalID string, ev ExternalEvent) {
 }
 
 // publishExternalMessage hands msg to every external recipient that has
-// not muted the room. Must be called without m.mu held.
-func (m *GroupDMManager) publishExternalMessage(groupID string, msg *GroupMessage, recipients []GroupMember) {
+// not muted the room. memberCount is the room's total member count (used to
+// mark 1-on-1 rooms as Direct). Must be called without m.mu held.
+func (m *GroupDMManager) publishExternalMessage(groupID string, msg *GroupMessage, recipients []GroupMember, memberCount int) {
 	b := m.bridge()
 	if b == nil || msg == nil {
 		return
 	}
+	direct := memberCount <= 2
 	for _, r := range recipients {
 		if !IsExternalID(r.AgentID) || r.AgentID == msg.AgentID {
 			continue
@@ -133,6 +138,7 @@ func (m *GroupDMManager) publishExternalMessage(groupID string, msg *GroupMessag
 		b.PublishExternal(r.AgentID, ExternalEvent{
 			Type: ExternalEventMessage, GroupID: groupID, Message: msg,
 			Mentioned: containsMention(msg.Mentions, r.AgentID),
+			Direct:    direct,
 		})
 	}
 }

@@ -401,7 +401,7 @@ func (s *Server) enqueueExternalPush(externalID string, ev agent.ExternalEvent) 
 	if !ok || !cfg.Enabled {
 		return
 	}
-	if cfg.OnlyWhenMentioned && !ev.Mentioned {
+	if cfg.OnlyWhenMentioned && !ev.Mentioned && !ev.Direct {
 		return
 	}
 	if cfg.OnlyWhenOffline && s.external.hub.online(externalID) {
