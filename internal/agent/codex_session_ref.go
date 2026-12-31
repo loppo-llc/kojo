@@ -25,6 +25,53 @@ type codexThreadRef struct {
 	Goal        *GoalBinding `json:"goal,omitempty"`
 	ThreadID    string       `json:"thread_id"`
 	RolloutPath string       `json:"rollout_path,omitempty"`
+	// ServiceTier is the service tier kojo explicitly requested for this
+	// thread ("" = none, leaving the codex CLI default). Codex persists a
+	// requested tier in the thread itself and re-applies it on every
+	// thread/resume, so kojo must remember having set Fast to be able to
+	// reset it when the agent's CodexFast flag is turned off.
+	ServiceTier string `json:"service_tier,omitempty"`
+}
+
+// codexFastServiceTier is the app-server service tier id behind codex's
+// "Fast" mode (model/list reports it as {"id":"priority","name":"Fast"}).
+const codexFastServiceTier = "priority"
+
+// codexServiceTierParam decides the serviceTier field for thread/start or
+// thread/resume. fast requests the Fast tier. Otherwise a thread kojo
+// previously put on Fast (prevTier) gets an explicit null, which makes
+// codex drop back to the standard tier; any other thread gets no field at
+// all so the CLI / ~/.codex/config.toml default stays in charge.
+//
+// The tier is applied when kojo starts or resumes a thread. A native goal
+// already running in its own app-server keeps the tier it was resumed with
+// until that runtime next resumes the thread (the same timing as effort,
+// which goals receive via launch flags).
+func codexServiceTierParam(fast bool, prevTier string) (value any, set bool) {
+	if fast {
+		return codexFastServiceTier, true
+	}
+	if prevTier == codexFastServiceTier {
+		return nil, true
+	}
+	return nil, false
+}
+
+// sanitizeCodexServiceTier keeps only the tier value kojo itself records.
+func sanitizeCodexServiceTier(tier string) string {
+	if tier == codexFastServiceTier {
+		return tier
+	}
+	return ""
+}
+
+// codexAppliedServiceTier is the ServiceTier to record for a thread after
+// a successful thread/start or thread/resume.
+func codexAppliedServiceTier(fast bool) string {
+	if fast {
+		return codexFastServiceTier
+	}
+	return ""
 }
 
 func codexThreadRefDir(agentID string) string {

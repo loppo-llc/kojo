@@ -52,6 +52,7 @@ import (
 //   - tts                   (holder-side synthesis config)
 //   - deviceSwitchEnabled   (installs/removes SKILL.md on holder disk)
 //   - codexApps             (codex app-server launch flags on the holder)
+//   - codexFast             (codex thread service tier set by the holder)
 //   - maxOutputTokens       (gemini OpenCode config written on the holder)
 //   - cronMessage           (persisted via agent_workspace_files
 //     kind=checkin — NOT in the agents settings_json row, so a
@@ -107,6 +108,7 @@ func (cfg *AgentUpdateConfig) HubLocalOnly() bool {
 		cfg.TTS == nil &&
 		cfg.DeviceSwitchEnabled == nil &&
 		cfg.CodexApps == nil &&
+		cfg.CodexFast == nil &&
 		cfg.MaxOutputTokens == nil
 }
 

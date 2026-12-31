@@ -17,6 +17,7 @@ import { useDraftInput } from "../../hooks/useDraftInput";
 import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import { useChatScroll } from "../../hooks/useChatScroll";
 import { useChatPagination } from "../../hooks/useChatPagination";
+import { useDistinctState } from "../../hooks/useDistinctState";
 import {
   DismissibleError,
   PendingAttachments,
@@ -50,8 +51,8 @@ export function ThreadChat() {
   const isDraft = !id;
 
   const [thread, setThread] = useState<ThreadInfo | null>(null);
-  const [messages, setMessages] = useState<ThreadMessage[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  const [messages, setMessages] = useDistinctState<ThreadMessage[]>([]);
+  const [hasMore, setHasMore] = useDistinctState<boolean>(false);
 
   const { scrollContainerRef, suppressAutoScrollRef, scrollRestoreRef } =
     useChatScroll(messages, id);

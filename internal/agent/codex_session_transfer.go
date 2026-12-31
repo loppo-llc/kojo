@@ -60,6 +60,10 @@ type CodexThreadTransfer struct {
 	RolloutContent  []byte             `json:"rollout_content"`
 	ThreadRow       *CodexSQLiteRow    `json:"thread_row,omitempty"`
 	DynamicToolRows []CodexSQLiteRow   `json:"dynamic_tool_rows,omitempty"`
+	// ServiceTier carries codexThreadRef.ServiceTier so a Fast thread can
+	// still be reset on the target after the agent's CodexFast is turned
+	// off. Older peers omit it (treated as "").
+	ServiceTier string `json:"service_tier,omitempty"`
 }
 
 type CodexSessionTransfer struct {
@@ -276,6 +280,7 @@ func ReadCodexSessionFiles(agentID string) (*CodexSessionTransfer, []SkippedSess
 		}
 		out.Threads = append(out.Threads, CodexThreadTransfer{
 			Goal: ref.Goal, NativeGoal: nativeGoal,
+			ServiceTier:     ref.ServiceTier,
 			RefName:         refName,
 			ThreadID:        ref.ThreadID,
 			RolloutRelPath:  rel,
@@ -671,6 +676,8 @@ func StageCodexSession(agentID string, transfer *CodexSessionTransfer) (commit f
 			Goal:        th.Goal,
 			ThreadID:    th.ThreadID,
 			RolloutPath: rolloutFinal,
+			// Peer-supplied: keep only the one value kojo writes itself.
+			ServiceTier: sanitizeCodexServiceTier(th.ServiceTier),
 		}, "", "  ")
 		refFinal := filepath.Join(absAgentDir, ".codex", "threads", th.RefName)
 		if err := stageFile(refFinal, append(refBody, '\n')); err != nil {

@@ -222,6 +222,9 @@ export interface AgentInfo {
   // Absent = per-tool default: on for codex, off for custom-codex.
   // codex / custom-codex tools only.
   codexApps?: boolean;
+  // codexFast requests the codex "Fast" service tier. codex tool only;
+  // absent = off.
+  codexFast?: boolean;
   // maxOutputTokens caps the Gemini request's maxOutputTokens for the
   // gemini tool (sent through OpenCode). Absent / 0 = server default (65536).
   maxOutputTokens?: number;
@@ -362,6 +365,8 @@ export interface AgentConfig {
   persona: string;
   // Optional codexApps override; omitted = per-tool default.
   codexApps?: boolean;
+  // Optional codex Fast service tier (codex tool only); omitted = off.
+  codexFast?: boolean;
   // Task description from the task-first create flow. Seeded into the
   // new agent's MEMORY.md as a "## Mission" section server-side.
   mission?: string;
@@ -392,6 +397,7 @@ export interface AgentUpdateParams extends Partial<AgentConfig> {
   tts?: TTSConfig | null;
   disabledInjections?: string[];
   codexApps?: boolean;
+  codexFast?: boolean;
   // gemini only; 0 resets to the default (65536).
   maxOutputTokens?: number;
 }

@@ -362,6 +362,7 @@ type codexThreadWire struct {
 	RolloutContentB64 string                   `json:"rollout_content_b64"`
 	ThreadRow         *agent.CodexSQLiteRow    `json:"thread_row,omitempty"`
 	DynamicToolRows   []agent.CodexSQLiteRow   `json:"dynamic_tool_rows,omitempty"`
+	ServiceTier       string                   `json:"service_tier,omitempty"`
 }
 
 type peerAgentSyncResponse struct {
@@ -1312,8 +1313,8 @@ func takeSettingFold(settings map[string]any, wanted string) (any, bool) {
 }
 
 func codexThreadToWire(th agent.CodexThreadTransfer) codexThreadWire {
-	return codexThreadWire{Goal: th.Goal, NativeGoal: th.NativeGoal, RefName: th.RefName, ThreadID: th.ThreadID, RolloutRelPath: th.RolloutRelPath, RolloutContentB64: base64.StdEncoding.EncodeToString(th.RolloutContent), ThreadRow: th.ThreadRow, DynamicToolRows: th.DynamicToolRows}
+	return codexThreadWire{Goal: th.Goal, NativeGoal: th.NativeGoal, RefName: th.RefName, ThreadID: th.ThreadID, RolloutRelPath: th.RolloutRelPath, RolloutContentB64: base64.StdEncoding.EncodeToString(th.RolloutContent), ThreadRow: th.ThreadRow, DynamicToolRows: th.DynamicToolRows, ServiceTier: th.ServiceTier}
 }
 func (ct codexThreadWire) toTransfer(body []byte) agent.CodexThreadTransfer {
-	return agent.CodexThreadTransfer{Goal: ct.Goal, NativeGoal: ct.NativeGoal, RefName: ct.RefName, ThreadID: ct.ThreadID, RolloutRelPath: ct.RolloutRelPath, RolloutContent: body, ThreadRow: ct.ThreadRow, DynamicToolRows: ct.DynamicToolRows}
+	return agent.CodexThreadTransfer{Goal: ct.Goal, NativeGoal: ct.NativeGoal, RefName: ct.RefName, ThreadID: ct.ThreadID, RolloutRelPath: ct.RolloutRelPath, RolloutContent: body, ThreadRow: ct.ThreadRow, DynamicToolRows: ct.DynamicToolRows, ServiceTier: ct.ServiceTier}
 }

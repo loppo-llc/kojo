@@ -23,6 +23,7 @@ import { useDraftInput } from "../../hooks/useDraftInput";
 import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import { useChatScroll } from "../../hooks/useChatScroll";
 import { useChatPagination } from "../../hooks/useChatPagination";
+import { useDistinctState } from "../../hooks/useDistinctState";
 import {
   DismissibleError,
   PendingAttachments,
@@ -46,9 +47,9 @@ export function GroupDMChat() {
   const navigate = useNavigate();
 
   const [group, setGroup] = useState<GroupDMInfo | null>(null);
-  const [messages, setMessages] = useState<GroupMessage[]>([]);
+  const [messages, setMessages] = useDistinctState<GroupMessage[]>([]);
   const [activeAgents, setActiveAgents] = useState<GroupActiveAgent[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useDistinctState<boolean>(false);
 
   const { scrollContainerRef, suppressAutoScrollRef, scrollRestoreRef } =
     useChatScroll(messages, id);

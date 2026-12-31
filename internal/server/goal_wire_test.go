@@ -9,7 +9,7 @@ import (
 )
 
 func TestGoalWireRoundTripPreservesBindingAndNativeAccounting(t *testing.T) {
-	original := agent.CodexThreadTransfer{RefName: "main.json", ThreadID: "019e7cc9-dd5e-7971-b654-7840c683879e", RolloutRelPath: "sessions/a.jsonl", RolloutContent: []byte("rollout"),
+	original := agent.CodexThreadTransfer{RefName: "main.json", ThreadID: "019e7cc9-dd5e-7971-b654-7840c683879e", RolloutRelPath: "sessions/a.jsonl", RolloutContent: []byte("rollout"), ServiceTier: "priority",
 		Goal:       &agent.GoalBinding{Generation: 7, DesiredPaused: true, SetupContext: "original request", OriginPeerID: "hub", RunID: "run"},
 		NativeGoal: &agent.CodexGoalTransfer{Deferred: true, Row: &agent.CodexSQLiteRow{Columns: []string{"tokens_used", "time_used_seconds"}, Values: []agent.CodexSQLiteValue{{Type: "integer", Int: 4321}, {Type: "integer", Int: 123}}}},
 	}

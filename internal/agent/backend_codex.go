@@ -535,6 +535,10 @@ func (b *CodexBackend) Chat(ctx context.Context, agent *Agent, userMessage strin
 		if systemPrompt != "" {
 			threadParams["baseInstructions"] = systemPrompt
 		}
+		fast := agent.UsesCodexFast()
+		if v, ok := codexServiceTierParam(fast, ""); ok {
+			threadParams["serviceTier"] = v
+		}
 
 		if opts.Goal != nil {
 			setup := userMessage
@@ -569,6 +573,9 @@ func (b *CodexBackend) Chat(ctx context.Context, agent *Agent, userMessage strin
 			if rerr == nil && ref != nil && ref.ThreadID != "" {
 				existingRef = ref
 				resumeParams := buildCodexResumeParams(threadParams, ref.ThreadID)
+				if v, ok := codexServiceTierParam(fast, ref.ServiceTier); ok {
+					resumeParams["serviceTier"] = v
+				}
 				threadStartID = sendRPC("thread/resume", resumeParams)
 				msg, ok, waitErr := waitCodexRPCResponse(scanner, threadStartID, respondServerRequest, b.logger)
 				if waitErr != nil {
@@ -645,6 +652,7 @@ func (b *CodexBackend) Chat(ctx context.Context, agent *Agent, userMessage strin
 			writeCodexThreadRef(agent.ID, opts.SessionKey, codexThreadRef{
 				ThreadID:    threadID,
 				RolloutPath: rolloutPath,
+				ServiceTier: codexAppliedServiceTier(fast),
 				Goal: func() *GoalBinding {
 					if existingRef != nil {
 						return existingRef.Goal

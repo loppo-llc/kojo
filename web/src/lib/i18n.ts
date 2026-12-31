@@ -710,6 +710,11 @@ const messages = {
     ja: "ChatGPT アカウントで連携したコネクタ（GitHub / Slack / Gmail / Drive など）を Codex のツールとして読み込む。カスタムエンドポイントでは全ツール定義が毎リクエストに載りコンテキストを大量に消費するため、既定は codex で ON、custom-codex で OFF。",
     en: "Load the connectors linked to your ChatGPT account (GitHub, Slack, Gmail, Drive, ...) as Codex tools. With a custom endpoint every tool definition is inlined into each request and eats the context window, so the default is on for codex and off for custom-codex.",
   },
+  "settings.codexFast": { ja: "Fast モード", en: "Fast mode" },
+  "settings.codexFastDesc": {
+    ja: "Codex の Fast サービスティア（priority）で応答させる。応答は速くなるが利用枠の消費が増える。OFF にすると、このエージェントで Fast にしていた会話も標準ティアに戻す。",
+    en: "Run Codex on the Fast service tier (priority). Responses are faster but consume more of your usage limits. Turning it off moves conversations this agent had on Fast back to the standard tier.",
+  },
   "settings.customBaseUrl": { ja: "カスタム Base URL", en: "Custom Base URL" },
   "settings.customOpenCodeApiKeyHelp": {
     ja: "選択したプロバイダのAPIキー。エージェントごとに暗号化保存され、OpenCode にのみ渡される",

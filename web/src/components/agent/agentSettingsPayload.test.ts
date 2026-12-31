@@ -89,6 +89,15 @@ describe("buildAgentSavePayload", () => {
     expect(buildAgentSavePayload(baseState({ tool: "claude", codexApps: false })).codexApps).toBeUndefined();
   });
 
+  it("forwards codexFast only for the stock codex tool", () => {
+    expect(buildAgentSavePayload(baseState({ tool: "codex", codexFast: true })).codexFast).toBe(true);
+    expect(buildAgentSavePayload(baseState({ tool: " codex ", codexFast: true })).codexFast).toBe(true);
+    expect(buildAgentSavePayload(baseState({ tool: "codex", codexFast: false })).codexFast).toBe(false);
+    expect(buildAgentSavePayload(baseState({ tool: "codex" })).codexFast).toBeUndefined();
+    expect(buildAgentSavePayload(baseState({ tool: "custom-codex", codexFast: true })).codexFast).toBeUndefined();
+    expect(buildAgentSavePayload(baseState({ tool: "claude", codexFast: true })).codexFast).toBeUndefined();
+  });
+
   it("forwards maxOutputTokens only for pi", () => {
     expect(buildAgentSavePayload(baseState({ tool: "pi", maxOutputTokens: 8192 })).maxOutputTokens).toBe(8192);
     expect(buildAgentSavePayload(baseState({ tool: "pi" })).maxOutputTokens).toBe(0);

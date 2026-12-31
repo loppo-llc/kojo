@@ -1857,6 +1857,9 @@ func (m *Manager) Update(id string, cfg AgentUpdateConfig) (updated *Agent, retE
 	if cfg.CodexApps != nil {
 		a.CodexApps = cfg.CodexApps
 	}
+	if cfg.CodexFast != nil {
+		a.CodexFast = *cfg.CodexFast
+	}
 	if cfg.MaxOutputTokens != nil {
 		// Validated upstream (validateUpdateConfigPure).
 		a.MaxOutputTokens = *cfg.MaxOutputTokens

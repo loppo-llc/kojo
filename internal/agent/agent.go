@@ -568,6 +568,15 @@ type Agent struct {
 	// operator's ChatGPT account from an agent meant to stay local.
 	CodexApps *bool `json:"codexApps,omitempty"`
 
+	// CodexFast requests the codex "Fast" service tier (catalog id
+	// "priority") for this agent's threads. Stock codex backend only: the
+	// tier is an OpenAI-side option a custom-codex endpoint would not
+	// understand. Off (default) leaves the tier to the codex CLI /
+	// ~/.codex/config.toml, except that a thread kojo previously put on
+	// Fast is explicitly reset (see codexServiceTierParam). Persisted in
+	// settings_json.
+	CodexFast bool `json:"codexFast,omitempty"`
+
 	// MaxOutputTokens is the maxOutputTokens OpenCode sends to Gemini for
 	// the gemini backend (headless turns and PTY sessions). 0 = default
 	// (GeminiDefaultMaxOutputTokens). Persisted inside
@@ -699,6 +708,13 @@ func (a *Agent) IsCodexAppsEnabled() bool {
 	return NormalizeToolName(a.Tool) == ToolCodex
 }
 
+// UsesCodexFast reports whether the codex backend should request the Fast
+// service tier for this agent: the flag is set and the agent runs on the
+// stock codex backend (custom-codex endpoints have no OpenAI tiers).
+func (a *Agent) UsesCodexFast() bool {
+	return a != nil && a.CodexFast && NormalizeToolName(a.Tool) == ToolCodex
+}
+
 // ResumeIdleDuration returns the configured idle window for keeping an
 // over-token-threshold claude session via --resume. ResumeIdleMinutes==0
 // (unset) maps to defaultResumeIdleDuration (30 min). Values outside the
@@ -798,6 +814,8 @@ type AgentConfig struct {
 	// CodexApps toggles the codex CLI "apps" feature. nil = per-tool
 	// default (see Agent.IsCodexAppsEnabled).
 	CodexApps *bool `json:"codexApps"`
+	// CodexFast requests the codex Fast service tier. nil = off.
+	CodexFast *bool `json:"codexFast"`
 	// MaxOutputTokens: gemini maxOutputTokens; nil/0 = default.
 	MaxOutputTokens *int `json:"maxOutputTokens"`
 }
@@ -859,6 +877,10 @@ type AgentUpdateConfig struct {
 	// as-is"; explicit true/false overwrites. Holder-only: it changes
 	// the app-server launch flags of the live backend.
 	CodexApps *bool `json:"codexApps"`
+	// CodexFast toggles the codex Fast service tier. nil = "not
+	// provided; leave as-is". Holder-only: read by the codex backend on
+	// the holder at thread start/resume.
+	CodexFast *bool `json:"codexFast"`
 	// MaxOutputTokens sets the gemini backend's maxOutputTokens. nil =
 	// "not provided; leave as-is"; 0 = reset to default
 	// (GeminiDefaultMaxOutputTokens); 1..GeminiMaxOutputTokensLimit
@@ -1095,6 +1117,7 @@ func newAgent(cfg AgentConfig) (*Agent, error) {
 		// stamping a sentinel into the row.
 		DeviceSwitchEnabled: cfg.DeviceSwitchEnabled,
 		CodexApps:           cfg.CodexApps,
+		CodexFast:           cfg.CodexFast != nil && *cfg.CodexFast,
 		MaxOutputTokens:     maxOut,
 		CreatedAt:           now,
 		UpdatedAt:           now,
