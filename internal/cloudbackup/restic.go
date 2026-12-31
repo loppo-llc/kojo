@@ -141,7 +141,6 @@ func BuildExcludePatterns(configDir, homeDir, stageDir string, includeProviderTr
 		filepath.Join(cfg, "agents", "*", "proxy_cache", "**"),
 		filepath.Join(cfg, "agents", "*", ".kojo", "attach"),
 		filepath.Join(cfg, "agents", "*", ".kojo", "attach", "**"),
-		filepath.Join(cfg, "agents", "*", ".opencode-home", "data", "opencode", "opencode.db*"),
 		filepath.Join(cfg, "agents", "*", "memory", "*.db*"),
 	)
 	if includeProviderTranscripts && homeDir != "" {

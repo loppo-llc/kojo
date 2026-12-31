@@ -58,10 +58,22 @@ func TestRewindToMessage_LeavesOneShotsAndKeyedSessions(t *testing.T) {
 	const codexMain, codexKeyed = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	writeCodexThreadRef(a.ID, "", codexThreadRef{ThreadID: codexMain}, log)
 	writeCodexThreadRef(a.ID, key, codexThreadRef{ThreadID: codexKeyed}, log)
-	// gemini (OpenCode)
-	const gemMain, gemKeyed = "ses_0123456789abAAAAAAAAAAAAAA", "ses_0123456789abBBBBBBBBBBBBBB"
-	writeGeminiSessionIDFor(dir, "", gemMain, log)
-	writeGeminiSessionIDFor(dir, key, gemKeyed, log)
+	// pi
+	if err := ensurePiHome(piHome(dir)); err != nil {
+		t.Fatal(err)
+	}
+	const piMain, piKeyed = "2026-12-31T00-00-00-000Z_main.jsonl", "2026-12-31T00-00-01-000Z_keyed.jsonl"
+	for _, fn := range []string{piMain, piKeyed} {
+		if err := os.WriteFile(filepath.Join(piSessionsDir(piHome(dir)), fn), []byte(`{"type":"session","version":3,"id":"x","cwd":"`+dir+`"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writePiSessionFileFor(dir, "", piMain); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePiSessionFileFor(dir, key, piKeyed); err != nil {
+		t.Fatal(err)
+	}
 	// agy: the main conversation cannot be trimmed (no native db), so it
 	// is dropped; the keyed one stays.
 	writeAgyConversationID(dir, "", agyIDA, log)
@@ -108,11 +120,11 @@ func TestRewindToMessage_LeavesOneShotsAndKeyedSessions(t *testing.T) {
 	if ref, _ := readCodexThreadRef(a.ID, key); ref == nil || ref.ThreadID != codexKeyed {
 		t.Errorf("codex keyed ref = %+v", ref)
 	}
-	if got := readGeminiSessionIDFor(dir, ""); got != "" {
-		t.Errorf("gemini main ref survived: %s", got)
+	if got := readPiSessionFileFor(dir, ""); got != "" {
+		t.Errorf("pi main ref survived: %s", got)
 	}
-	if got := readGeminiSessionIDFor(dir, key); got != gemKeyed {
-		t.Errorf("gemini keyed ref = %q", got)
+	if got := filepath.Base(readPiSessionFileFor(dir, key)); got != piKeyed {
+		t.Errorf("pi keyed ref = %q, want %q", got, piKeyed)
 	}
 	if got := readAgyConversationID(dir, ""); got != "" {
 		t.Errorf("agy main ref survived: %s", got)
@@ -313,16 +325,16 @@ func TestRewindToMessage_RefusesStateSymlinks(t *testing.T) {
 	}
 	dir := agentDir(a.ID)
 
-	// OpenCode: .opencode-home -> external dir with real kojo/session_id.
-	extOC := t.TempDir()
-	extOCSession := filepath.Join(extOC, "kojo", "session_id")
-	if err := os.MkdirAll(filepath.Dir(extOCSession), 0o755); err != nil {
+	// Pi: .pi-home -> external dir with real kojo/session_id.
+	extPi := t.TempDir()
+	extPiSession := filepath.Join(extPi, "kojo", "session_id")
+	if err := os.MkdirAll(filepath.Dir(extPiSession), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(extOCSession, []byte("ses_0123456789abCCCCCCCCCCCCCC\n"), 0o644); err != nil {
+	if err := os.WriteFile(extPiSession, []byte("2026-12-31T00-00-00-000Z_ext.jsonl\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mustSymlink(t, extOC, openCodeHome(dir))
+	mustSymlink(t, extPi, piHome(dir))
 
 	// Codex: .codex/threads -> external dir with main.json.
 	extCodex := t.TempDir()
@@ -365,7 +377,7 @@ func TestRewindToMessage_RefusesStateSymlinks(t *testing.T) {
 		t.Errorf("transcript mutated despite pre-check refusal: %+v", msgs)
 	}
 	for label, p := range map[string]string{
-		"opencode": extOCSession,
+		"opencode": extPiSession,
 		"codex":    extCodexMain,
 		"grok":     extGrokSession,
 	} {
@@ -615,27 +627,29 @@ func TestRewindToMessage_GrokNonRegularRefDoesNotRead(t *testing.T) {
 	}
 }
 
-// If removing the main Gemini/OpenCode session ref fails, rewind must return
+// If removing the main Pi session ref fails, rewind must return
 // an error rather than reporting success while leaving the old ref resumable.
-func TestRewindToMessage_GeminiMainRefRemoveFailureReturnsError(t *testing.T) {
+func TestRewindToMessage_PiMainRefRemoveFailureReturnsError(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("POSIX chmod permissions not enforced")
 	}
 	mgr := newSealTestManager(t)
-	a, err := mgr.Create(AgentConfig{Name: "geminirefreadonly"})
+	a, err := mgr.Create(AgentConfig{Name: "pirefreadonly"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := agentDir(a.ID)
-	writeGeminiSessionIDFor(dir, "", "ses_0123456789abDDDDDDDDDDDDDD", silentLogger())
-	kojoDir := geminiKojoDir(dir)
+	if err := writePiSessionFileFor(dir, "", "2026-12-31T00-00-00-000Z_ro.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	kojoDir := piKojoDir(piHome(dir))
 	if err := os.Chmod(kojoDir, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(kojoDir, 0o755) })
 
 	msg := &Message{
-		ID:        "msg_gemini_ro",
+		ID:        "msg_pi_ro",
 		Role:      "user",
 		Content:   "rewind",
 		Timestamp: time.Now().Format(time.RFC3339),

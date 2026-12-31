@@ -15,6 +15,7 @@ import (
 func TestHandleGetAPIKeyReportsStoredAndEnvironmentAvailability(t *testing.T) {
 	srv := newSTTTestServer(t)
 	t.Setenv("OPENAI_API_KEY", "env-openai-key")
+	t.Setenv("ANTHROPIC_API_KEY", "env-anthropic-key")
 	if err := srv.agents.Credentials().SetToken("gemini", "", "", "api_key", "stored-gemini-key", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
@@ -26,6 +27,7 @@ func TestHandleGetAPIKeyReportsStoredAndEnvironmentAvailability(t *testing.T) {
 	}{
 		{provider: "gemini", configured: true, hasFallback: false},
 		{provider: "openai", configured: false, hasFallback: true},
+		{provider: "anthropic", configured: false, hasFallback: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.provider, func(t *testing.T) {

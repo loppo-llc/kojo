@@ -203,8 +203,8 @@ func TestHandleCustomModelsOpenCodeLocalPresetUsesBaseModelsPath(t *testing.T) {
 
 	srv := newSTTTestServer(t)
 	baseURL := upstream.URL + "/v1" // httptest listens on 127.0.0.1:<port>
-	if _, ok := agent.CustomOpenCodePresetByBaseURL(baseURL); !ok {
-		t.Fatalf("%s is not a local custom-opencode preset", baseURL)
+	if _, ok := agent.PiPresetByBaseURL(baseURL); !ok {
+		t.Fatalf("%s is not a local pi preset", baseURL)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/custom-models?baseURL="+url.QueryEscape(baseURL), nil)
 	req = authedRequest(req, auth.Principal{Role: auth.RoleOwner})

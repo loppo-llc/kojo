@@ -155,7 +155,7 @@ func backendNeedsRecentMessagesFallback(b ChatBackend) bool {
 		return false
 	}
 	switch b.Name() {
-	case ToolClaude, ToolCustomClaude, ToolGrok, ToolGeminiAPI, ToolCustomOpenCode, ToolGeminiAgy, ToolCodex, ToolCustomCodex:
+	case ToolClaude, ToolCustomClaude, ToolGrok, ToolPi, ToolGeminiAgy, ToolCodex, ToolCustomCodex:
 		return true
 	default:
 		return false

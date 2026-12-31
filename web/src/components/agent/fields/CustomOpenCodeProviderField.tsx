@@ -12,7 +12,7 @@ function loadPresets(): Promise<CustomOpenCodePreset[]> {
   if (!presetsPromise) {
     presetsPromise = api
       .info()
-      .then((info) => info.customOpenCodePresets ?? [])
+      .then((info) => info.piPresets ?? info.customOpenCodePresets ?? [])
       .catch((err: unknown) => {
         presetsPromise = null;
         throw err;

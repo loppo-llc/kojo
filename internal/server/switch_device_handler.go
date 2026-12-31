@@ -542,12 +542,15 @@ func (s *Server) handleAgentHandoffSwitch(w http.ResponseWriter, r *http.Request
 		if selfCall && callerOneShot.SessionKey != "" {
 			s.agents.CloseClaudeSessionSyncExceptKeyed(agentID, callerOneShot.SessionKey)
 			s.agents.CloseAgySessionSync(agentID)
+			s.agents.ClosePiSessionSync(agentID)
 		} else {
 			s.agents.CloseClaudeSessionSync(agentID)
 			if selfCall {
 				s.agents.CloseAgySessionAfterTurn(agentID)
+				s.agents.ClosePiSession(agentID)
 			} else {
 				s.agents.CloseAgySessionSync(agentID)
+				s.agents.ClosePiSessionSync(agentID)
 			}
 		}
 		// Keyed sessions closed above report abandoned background tasks
@@ -2130,41 +2133,39 @@ func (s *Server) buildAgentSyncRequest(ctx context.Context, agentID string, targ
 		}
 	}
 
-	// gemini session: same tool gate and optional-artifact policy as
-	// grok. Each referenced OpenCode session is read with `opencode
-	// export` (a consistent snapshot from its SQLite DB, even mid-turn).
-	// Read failure degrades to the canonical-history fallback rather
-	// than blocking the switch.
-	if tool == agent.ToolGeminiAPI || tool == agent.ToolCustomOpenCode {
-		gemTransfer, gemSkipped, gmerr := agent.ReadGeminiSessionFiles(agentID)
-		if gmerr != nil {
-			s.logger.Warn("agent-sync: gemini session unavailable; using history fallback",
-				"agent", agentID, "err", gmerr)
+	// pi session: transfers kojo resume refs + referenced .jsonl files from
+	// .pi-home/sessions. Read failure degrades to the canonical-history
+	// fallback rather than blocking the switch.
+	if tool == agent.ToolPi {
+		piTransfer, piSkipped, perr := agent.ReadPiSessionFiles(agentID)
+		if perr != nil {
+			s.logger.Warn("agent-sync: pi session unavailable; using history fallback",
+				"agent", agentID, "err", perr)
 			req.TransferSkips = append(req.TransferSkips, agent.SkippedSessionFile{
-				Path: "gemini-session", Reason: "unreadable",
+				Path: "pi-session", Reason: "unreadable",
 			})
-			gemTransfer = nil
+			piTransfer = nil
 		}
-		if len(gemSkipped) > 0 {
-			s.logger.Warn("agent-sync: skipped gemini session files",
-				"agent", agentID, "files", gemSkipped)
-			req.TransferSkips = append(req.TransferSkips, gemSkipped...)
+		if len(piSkipped) > 0 {
+			s.logger.Warn("agent-sync: skipped pi session files",
+				"agent", agentID, "files", piSkipped)
+			req.TransferSkips = append(req.TransferSkips, piSkipped...)
 		}
-		if gemTransfer != nil && len(gemTransfer.Files) > 0 {
-			gw := &geminiSessionWire{
-				Refs:  make([]geminiSessionRefWire, 0, len(gemTransfer.Refs)),
-				Files: make([]geminiSessionFileWire, 0, len(gemTransfer.Files)),
+		if piTransfer != nil && len(piTransfer.Files) > 0 {
+			pw := &piSessionWire{
+				Refs:  make([]piSessionRefWire, 0, len(piTransfer.Refs)),
+				Files: make([]piSessionFileWire, 0, len(piTransfer.Files)),
 			}
-			for _, r := range gemTransfer.Refs {
-				gw.Refs = append(gw.Refs, geminiSessionRefWire{Name: r.Name, SessionID: r.SessionID})
+			for _, r := range piTransfer.Refs {
+				pw.Refs = append(pw.Refs, piSessionRefWire{Name: r.Name, SessionFile: r.SessionFile})
 			}
-			for _, f := range gemTransfer.Files {
-				gw.Files = append(gw.Files, geminiSessionFileWire{
+			for _, f := range piTransfer.Files {
+				pw.Files = append(pw.Files, piSessionFileWire{
 					RelPath:    f.RelPath,
 					ContentB64: base64.StdEncoding.EncodeToString(f.Content),
 				})
 			}
-			req.GeminiSession = gw
+			req.PiSession = pw
 		}
 	}
 

@@ -3,7 +3,13 @@ import { useNavigate } from "react-router";
 import { agentApi, type HatchIdentity } from "../../lib/agentApi";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { api, type ServerInfo } from "../../lib/api";
-import { modelsForTool, supportsEffort, type EffortLevel } from "../../lib/toolModels";
+import {
+  modelsForTool,
+  piModelsForProvider,
+  supportsEffort,
+  type EffortLevel,
+  type PiProviderMode,
+} from "../../lib/toolModels";
 import { errMsg } from "../../lib/utils";
 import { useCustomModels } from "./fields/useCustomModels";
 import { CustomOpenCodeProviderField } from "./fields/CustomOpenCodeProviderField";
@@ -67,6 +73,7 @@ export function AgentCreate() {
   const [model, setModel] = useState("sonnet");
   const [effort, setEffort] = useState<EffortLevel | "">("");
   const [tool, setTool] = useState("claude");
+  const [piProvider, setPiProvider] = useState<PiProviderMode>("anthropic");
   const [customBaseURL, setCustomBaseURL] = useState("http://localhost:8080");
   const [customAPIKey, setCustomAPIKey] = useState("");
   const [customNoAuth, setCustomNoAuth] = useState(false);
@@ -114,9 +121,10 @@ export function AgentCreate() {
     listCustomTemplates().then(setCustomTemplates).catch(console.error);
   }, []);
 
+  const isPiCustom = tool === "pi" && piProvider === "custom";
   const isCustomClaude = tool === "custom-claude" || tool === "custom";
   const isKeyOptionalCustom = tool === "custom-bare" || tool === "custom-codex" || tool === "llama.cpp" ||
-    (tool === "custom-opencode" && isLocalOpenCodeBaseURL(customBaseURL));
+    (isPiCustom && isLocalOpenCodeBaseURL(customBaseURL));
   useEffect(() => {
     if (!isCustomClaude) setCustomNoAuth(false);
   }, [isCustomClaude]);
@@ -141,7 +149,7 @@ export function AgentCreate() {
     },
   );
 
-  const usesCustomURL = usesCustomBaseURL(tool);
+  const usesCustomURL = usesCustomBaseURL(tool, isPiCustom ? (customBaseURL || "custom") : "");
 
   const templates = [...builtinTemplates(), ...customTemplates];
 
@@ -430,7 +438,7 @@ export function AgentCreate() {
 
   const baseConfig = () => ({
     model,
-    effort: supportsEffort(tool) && effort ? effort : undefined,
+    effort: supportsEffort(tool) && !isPiCustom && effort ? effort : undefined,
     tool,
     customBaseURL: usesCustomURL ? customBaseURL : undefined,
     customApiKey: usesCustomURL && customAPIKey.trim() ? customAPIKey.trim() : undefined,
@@ -895,6 +903,9 @@ export function AgentCreate() {
               setModel={setModel}
               effort={effort}
               setEffort={setEffort}
+              piProvider={piProvider}
+              setPiProvider={setPiProvider}
+              setCustomBaseURL={setCustomBaseURL}
               // `tools` is optional: /api/v1/info serves a version-only view to
               // non-Owner principals, so indexing it unguarded crashes the
               // whole picker instead of just leaving the buttons enabled.
@@ -905,7 +916,7 @@ export function AgentCreate() {
 
             {usesCustomURL && (
               <div className="space-y-4">
-                {tool === "custom-opencode" ? (
+                {isPiCustom ? (
                   <CustomOpenCodeProviderField baseURL={customBaseURL} setBaseURL={setCustomBaseURL} />
                 ) : (
                   <Field label={t("create.apiBaseUrl")} help={t("settings.customBaseUrlHelp")}>
@@ -917,7 +928,7 @@ export function AgentCreate() {
                     />
                   </Field>
                 )}
-                <Field label={t("settings.customApiKey")} help={t(tool === "custom-opencode" ? "settings.customOpenCodeApiKeyHelp" : "settings.customApiKeyHelp")}>
+                <Field label={t("settings.customApiKey")} help={t(isPiCustom ? "settings.customOpenCodeApiKeyHelp" : "settings.customApiKeyHelp")}>
                   <Input
                     mono
                     type="password"
@@ -928,7 +939,7 @@ export function AgentCreate() {
                       if (e.target.value) setCustomNoAuth(false);
                     }}
                     disabled={customNoAuthEnabled}
-                    placeholder={tool === "custom-opencode" ? "sk-…" : "sk-unsloth-…"}
+                    placeholder={isPiCustom ? "sk-…" : "sk-unsloth-…"}
                   />
                 </Field>
                 {isCustomClaude && (
@@ -951,7 +962,17 @@ export function AgentCreate() {
               setModel={setModel}
               effort={effort}
               setEffort={setEffort}
-              models={needsCustomURL ? customModels : modelsForTool(tool)}
+              models={
+                tool === "pi"
+                  ? isPiCustom
+                    ? needsCustomURL
+                      ? customModels
+                      : []
+                    : piModelsForProvider(piProvider)
+                  : needsCustomURL
+                    ? customModels
+                    : modelsForTool(tool)
+              }
               disabled={needsCustomURL && customModelsStatus !== "success" && customModelsStatus !== "error"}
             />
 
@@ -975,7 +996,7 @@ export function AgentCreate() {
               </p>
             )}
 
-            <EffortPicker tool={tool} effort={effort} setEffort={setEffort} model={model} />
+            {!isPiCustom && <EffortPicker tool={tool} effort={effort} setEffort={setEffort} model={model} />}
 
             {tool === "custom-bare" && (
               <Field label={t("settings.thinking")}>

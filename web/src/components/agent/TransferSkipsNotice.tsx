@@ -20,7 +20,8 @@ export function TransferSkipsNotice({
   onDismiss?: () => Promise<void>;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const hasObsolete = skips?.some((s) => s.reason === "obsolete_opencode_format") ?? false;
+  const [open, setOpen] = useState(hasObsolete);
   const [dismissing, setDismissing] = useState(false);
   const [dismissFailed, setDismissFailed] = useState(false);
   if (!skips || skips.length === 0) return null;
@@ -71,11 +72,19 @@ export function TransferSkipsNotice({
         <ul className="mt-1 space-y-0.5">
           {skips.map((s) => (
             <li key={s.path} className="truncate font-mono">
-              {s.path}
-              <span className="ml-1 text-lamp-warn/70">
-                ({s.reason}
-                {s.sizeBytes ? `, ${formatBytes(s.sizeBytes)}` : ""})
-              </span>
+              {s.reason === "obsolete_opencode_format" ? (
+                <span className="font-sans text-lamp-warn">
+                  {t("skips.obsoleteOpenCode")}
+                </span>
+              ) : (
+                <>
+                  {s.path}
+                  <span className="ml-1 text-lamp-warn/70">
+                    ({s.reason}
+                    {s.sizeBytes ? `, ${formatBytes(s.sizeBytes)}` : ""})
+                  </span>
+                </>
+              )}
             </li>
           ))}
         </ul>

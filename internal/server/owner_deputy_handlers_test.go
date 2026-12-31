@@ -370,7 +370,7 @@ func TestUpdateAgent_MaxOutputTokens(t *testing.T) {
 		srv.handleUpdateAgent(w, r)
 		return w
 	}
-	for _, bad := range []string{`{"maxOutputTokens":-1}`, `{"maxOutputTokens":65537}`, `{"maxOutputTokens":"8192"}`} {
+	for _, bad := range []string{`{"maxOutputTokens":-1}`, `{"maxOutputTokens":128001}`, `{"maxOutputTokens":"8192"}`} {
 		if w := do(bad); w.Code != http.StatusBadRequest {
 			t.Fatalf("%s: status = %d (body %s)", bad, w.Code, w.Body.String())
 		}

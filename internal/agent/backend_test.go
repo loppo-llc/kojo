@@ -84,10 +84,10 @@ func TestBackendSupportsDeviceSwitch(t *testing.T) {
 func TestDeviceSwitchHasSkillLoader(t *testing.T) {
 	t.Parallel()
 
-	for _, tool := range []string{"claude", "custom-claude", "grok", "codex", "custom-codex", "gemini", "custom-bare", ""} {
+	for _, tool := range []string{"claude", "custom-claude", "grok", "codex", "custom-codex", "pi", "gemini", "custom-bare", ""} {
 		hasSkillLoader := backendLoadsClaudeSkills(tool) ||
 			NormalizeToolName(tool) == ToolCodex || NormalizeToolName(tool) == ToolCustomCodex ||
-			NormalizeToolName(tool) == ToolGeminiAPI
+			NormalizeToolName(tool) == ToolPi
 		if backendSupportsDeviceSwitch(tool) && !hasSkillLoader {
 			t.Errorf("backendSupportsDeviceSwitch(%q) is true but no skill loader is wired", tool)
 		}

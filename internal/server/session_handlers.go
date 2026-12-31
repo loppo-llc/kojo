@@ -49,7 +49,9 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	if s.agents != nil {
 		resp["agentBackends"] = s.agents.BackendAvailability()
 	}
-	resp["customOpenCodePresets"] = agent.CustomOpenCodePresets()
+	presets := agent.PiPresets()
+	resp["piPresets"] = presets
+	resp["customOpenCodePresets"] = presets
 	writeJSONResponse(w, http.StatusOK, resp)
 }
 

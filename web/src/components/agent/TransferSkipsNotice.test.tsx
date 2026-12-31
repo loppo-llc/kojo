@@ -64,4 +64,13 @@ describe("TransferSkipsNotice", () => {
     expect(await screen.findByText("Could not dismiss the warning")).toBeInTheDocument();
     expect(screen.getByText(/Files skipped during transfer: 1/)).toBeInTheDocument();
   });
+
+  it("auto-expands and shows an obsolete notice for legacy OpenCode sessions", () => {
+    render(
+      <TransferSkipsNotice
+        skips={[{ path: "opencode_session", reason: "obsolete_opencode_format" }]}
+      />,
+    );
+    expect(screen.getByText(/Legacy OpenCode session format is obsolete/)).toBeInTheDocument();
+  });
 });

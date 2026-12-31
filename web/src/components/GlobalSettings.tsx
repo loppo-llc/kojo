@@ -10,6 +10,7 @@ import { PeersSection } from "./globalsettings/PeersSection";
 import { PersonaTemplatesSection } from "./globalsettings/PersonaTemplatesSection";
 import { SafetySection } from "./globalsettings/SafetySection";
 import { SystemSection } from "./globalsettings/SystemSection";
+import { useAnthropicApiKey } from "./globalsettings/useAnthropicApiKey";
 import { useEmbeddingModel } from "./globalsettings/useEmbeddingModel";
 import { useGeminiApiKey } from "./globalsettings/useGeminiApiKey";
 import { useOpenAIApiKey } from "./globalsettings/useOpenAIApiKey";
@@ -41,6 +42,7 @@ export function GlobalSettings() {
   // The Gemini hook owns API key lifecycle; the Embedding hook watches its
   // `configured` flag and `saveToken` so the model list re-fetches on
   // initial load *and* after a subsequent save.
+  const anthropic = useAnthropicApiKey(setError, flashSuccess);
   const gemini = useGeminiApiKey(setError, flashSuccess);
   const embedding = useEmbeddingModel(
     gemini.configured || gemini.hasFallback,
@@ -68,7 +70,7 @@ export function GlobalSettings() {
             </Select>
           </Field>
         </SectionCard>
-        <ApiKeysSection gemini={gemini} embedding={embedding} openai={openai} xai={xai} />
+        <ApiKeysSection anthropic={anthropic} gemini={gemini} embedding={embedding} openai={openai} xai={xai} />
         <ChatPreferencesSection
           enterSends={enterSends}
           setEnterSends={setEnterSends}

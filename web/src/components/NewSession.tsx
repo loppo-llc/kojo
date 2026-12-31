@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api, type ServerInfo } from "../lib/api";
 import { peersApi, type PeerInfo } from "../lib/peerApi";
-import { modelsForTool, sessionEffortLevelsForModel, supportsEffort } from "../lib/toolModels";
+import {
+  modelsForTool,
+  piAnthropicModels,
+  piGeminiModels,
+  sessionEffortLevelsForModel,
+  supportsEffort,
+} from "../lib/toolModels";
 import { errMsg } from "../lib/utils";
 import { PageHeader } from "./ui/PageHeader";
 import { SectionCard } from "./ui/SectionCard";
@@ -241,41 +247,55 @@ export function NewSession() {
               </Field>
             )}
 
-            {/* Tool selection */}
-            <Field label={t("field.tool")} help={tool === "gemini-api" ? t("ns.geminiHelp") : tool === "gemini-agy" ? t("ns.geminiAgyHelp") : undefined}>
+            {/* Harness selection */}
+            <Field label={t("field.harness")} help={tool === "pi" ? t("ns.geminiHelp") : tool === "gemini-agy" ? t("ns.geminiAgyHelp") : undefined}>
               <div className="space-y-2">
                 {info &&
-                  Object.entries(info.tools ?? {}).map(([name, toolInfo]) => (
-                    <label
-                      key={name}
-                      className={`flex cursor-pointer items-center gap-3 rounded-[10px] border p-3 transition-colors ${
-                        tool === name
-                          ? "border-copper/50 bg-copper/10"
-                          : "border-hairline bg-raised hover:bg-hover"
-                      } ${!toolInfo.available ? "cursor-not-allowed opacity-40" : ""}`}
-                    >
-                      <input
-                        type="radio"
-                        name="tool"
-                        value={name}
-                        checked={tool === name}
-                        disabled={!toolInfo.available}
-                        onChange={() => {
-                          setTool(name);
-                          setModel("");
-                          setEffort("");
-                        }}
-                        className="accent-[color:var(--color-copper)]"
-                      />
-                      <span className="font-mono text-[14px] text-ink">{name}</span>
-                      {name === "gemini-api" && (
-                        <span className="text-[11px] text-ink-faint">{t("tool.viaOpenCode")}</span>
-                      )}
-                      {!toolInfo.available && (
-                        <span className="text-[11px] text-ink-faint">{t("ns.notAvailable")}</span>
-                      )}
-                    </label>
-                  ))}
+                  Object.entries(info.tools ?? {}).map(([name, toolInfo]) => {
+                    const displayLabel =
+                      name === "claude"
+                        ? "Claude Code"
+                        : name === "codex"
+                          ? "Codex"
+                          : name === "grok"
+                            ? "Grok"
+                            : name === "pi"
+                              ? "Pi (API)"
+                              : name === "gemini-agy"
+                                ? "Antigravity"
+                                : name === "custom-claude"
+                                  ? "Claude Code (Custom)"
+                                  : name;
+                    return (
+                      <label
+                        key={name}
+                        className={`flex cursor-pointer items-center gap-3 rounded-[10px] border p-3 transition-colors ${
+                          tool === name
+                            ? "border-copper/50 bg-copper/10"
+                            : "border-hairline bg-raised hover:bg-hover"
+                        } ${!toolInfo.available ? "cursor-not-allowed opacity-40" : ""}`}
+                      >
+                        <input
+                          type="radio"
+                          name="tool"
+                          value={name}
+                          checked={tool === name}
+                          disabled={!toolInfo.available}
+                          onChange={() => {
+                            setTool(name);
+                            setModel("");
+                            setEffort("");
+                          }}
+                          className="accent-[color:var(--color-copper)]"
+                        />
+                        <span className="text-[14px] font-medium text-ink">{displayLabel}</span>
+                        <span className="font-mono text-[11px] text-ink-faint">{name}</span>
+                        {!toolInfo.available && (
+                          <span className="text-[11px] text-ink-faint">{t("ns.notAvailable")}</span>
+                        )}
+                      </label>
+                    );
+                  })}
               </div>
             </Field>
 
@@ -292,11 +312,30 @@ export function NewSession() {
                   mono
                 >
                   <option value="">{t("ns.defaultOption")}</option>
-                  {modelsForTool(tool).map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
+                  {tool === "pi" ? (
+                    <>
+                      <optgroup label="Anthropic API">
+                        {piAnthropicModels.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Google Gemini API">
+                        {piGeminiModels.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </optgroup>
+                    </>
+                  ) : (
+                    modelsForTool(tool).map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))
+                  )}
                 </Select>
               </Field>
             )}
@@ -370,8 +409,8 @@ export function NewSession() {
                     ? t("ns.yoloClaude")
                     : tool === "codex"
                       ? t("ns.yoloCodex")
-                      : tool === "gemini-api"
-                        ? t("ns.yoloGemini")
+                      : tool === "pi"
+                        ? t("ns.yoloPi")
 
                         : tool === "gemini-agy"
                           ? t("ns.yoloClaude")

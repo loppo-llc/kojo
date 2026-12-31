@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -270,20 +269,8 @@ func ValidModelEffort(model, effort string) bool {
 // assumptions about that built-in model's effort ladder.
 func ValidToolModelEffort(tool, model, effort string) bool {
 	switch NormalizeToolName(tool) {
-	case ToolGeminiAPI:
-		// Gemini's thinkingLevel ladder is low/medium/high (see
-		// geminiThinkingLevels for why gemini-helium's, gemini-4-neon's and
-		// gemini-4-hydrogen's xhigh is not on it), and kojo can only set it (as an OpenCode variant) for
-		// the models in geminiEffortModels (an empty model means
-		// GeminiDefaultModel). Unknown ids accept no effort rather than
-		// one that would silently not apply.
-		if effort == "" {
-			return true
-		}
-		if model == "" {
-			model = GeminiDefaultModel
-		}
-		return geminiEffortModels[model] != "" && slices.Contains(geminiThinkingLevels, effort)
+	case ToolPi:
+		return piValidModelEffort(model, effort)
 	case ToolGeminiAgy:
 		// agy (1.6.0) takes --effort only for the bare model ids in
 		// agyEffortModels, on the ladder `agy models` lists for the
@@ -297,7 +284,7 @@ func ValidToolModelEffort(tool, model, effort string) bool {
 			return agyXhighModels[model]
 		}
 		return false
-	case ToolCustomClaude, ToolCustomCodex, ToolCustomBare, ToolCustomOpenCode:
+	case ToolCustomClaude, ToolCustomCodex, ToolCustomBare:
 		// custom-opencode sends no reasoning effort (no variants are
 		// defined); the stored value is accepted on the same ladder so a
 		// tool switch from another custom-* backend does not 400.
@@ -1053,8 +1040,8 @@ func newAgent(cfg AgentConfig) (*Agent, error) {
 	if ToolRequiresCustomBaseURL(cfg.Tool) && cfg.CustomBaseURL == "" {
 		return nil, fmt.Errorf("customBaseURL is required for %s tool", cfg.Tool)
 	}
-	if NormalizeToolName(cfg.Tool) == ToolCustomOpenCode {
-		if err := ValidateCustomOpenCodeConfig(cfg.CustomBaseURL, cfg.Model); err != nil {
+	if NormalizeToolName(cfg.Tool) == ToolPi && strings.TrimSpace(cfg.CustomBaseURL) != "" {
+		if err := ValidatePiCustomConfig(cfg.CustomBaseURL, cfg.Model); err != nil {
 			return nil, err
 		}
 	}
@@ -1064,7 +1051,7 @@ func newAgent(cfg AgentConfig) (*Agent, error) {
 	maxOut := 0
 	if cfg.MaxOutputTokens != nil {
 		if !ValidMaxOutputTokens(*cfg.MaxOutputTokens) {
-			return nil, fmt.Errorf("unsupported maxOutputTokens: %d (must be 0..%d)", *cfg.MaxOutputTokens, GeminiMaxOutputTokensLimit)
+			return nil, fmt.Errorf("unsupported maxOutputTokens: %d (must be 0..%d)", *cfg.MaxOutputTokens, PiMaxOutputTokensLimit)
 		}
 		maxOut = *cfg.MaxOutputTokens
 	}
@@ -1118,6 +1105,11 @@ func newAgent(cfg AgentConfig) (*Agent, error) {
 	// Accept the pre-rename identifiers on the API and store the current
 	// name, so callers pinned to an old client keep working while the DB
 	// only ever gains canonical values.
+	// Preserve legacy gemini / gemini-api empty model default before normalizing
+	// to ToolPi (whose own default is Anthropic Claude).
+	if (a.Tool == "gemini" || a.Tool == "gemini-api") && a.Model == "" && a.CustomBaseURL == "" {
+		a.Model = GeminiDefaultModel
+	}
 	a.Tool = NormalizeToolName(a.Tool)
 	// Only the claude backend gets a hard-coded model fallback. For every
 	// other tool an empty model means "backend CLI default" (the option

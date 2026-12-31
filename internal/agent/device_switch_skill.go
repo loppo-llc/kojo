@@ -600,36 +600,31 @@ func codexDeviceSwitchSkillBody(body string) string {
 	return repl.Replace(body)
 }
 
-// SyncGeminiDeviceSwitchSkill installs the gemini-flavored skill under
-// `.opencode/skills` (the skills.paths entry the OpenCode backend
-// configures, see extensionSkillRoot). Like Codex it derives from the
-// grok body: no inline-exec substitution, curl run through the shell
-// tool. The copy the gemini-cli backend kept under `.gemini/skills` is
-// kojo-owned and removed.
-func SyncGeminiDeviceSwitchSkill(agentID string, enabled bool, logger *slog.Logger) {
-	body := geminiDeviceSwitchSkillBody(deviceSwitchSkillBodyGrokPOSIX)
+// SyncPiDeviceSwitchSkill installs the Pi-flavored skill under `.pi/skills`
+// and removes any stale copies left under `.gemini/skills` or `.opencode/skills`.
+func SyncPiDeviceSwitchSkill(agentID string, enabled bool, logger *slog.Logger) {
+	body := piDeviceSwitchSkillBody(deviceSwitchSkillBodyGrokPOSIX)
 	if runtime.GOOS == "windows" {
-		body = geminiDeviceSwitchSkillBody(deviceSwitchSkillBodyGrokWindows)
+		body = piDeviceSwitchSkillBody(deviceSwitchSkillBodyGrokWindows)
 	}
 	syncDeviceSwitchSkillBodyAt(agentID, legacyGeminiSkillRoot, "", false, logger)
-	syncDeviceSwitchSkillBodyAt(agentID, ".opencode", body, enabled, logger)
+	syncDeviceSwitchSkillBodyAt(agentID, legacyOpenCodeSkillRoot, "", false, logger)
+	syncDeviceSwitchSkillBodyAt(agentID, ".pi", body, enabled, logger)
 }
 
-// geminiDeviceSwitchSkillBody rewrites the grok body for OpenCode.
-// OpenCode skills take no arguments ($ARGUMENTS is not substituted), so
-// the target is whatever the user named in the conversation.
-func geminiDeviceSwitchSkillBody(body string) string {
+// piDeviceSwitchSkillBody rewrites the grok body for Pi.
+func piDeviceSwitchSkillBody(body string) string {
 	repl := strings.NewReplacer(
 		"argument-hint: <peer-name-or-device-id>\n", "",
 		"User asked to migrate this agent to: $ARGUMENTS", "The user asked to migrate this agent to another peer; the target is the peer name or device_id they named in the conversation.",
 		`"$ARGUMENTS"`, "the target the user named",
-		"grok --resume", "opencode session resume",
+		"grok --resume", "pi --session",
 		"grok shows inline-backticked text literally", "the skill body is not executed, only read",
 		"your Bash tool", "your bash tool",
-		"grok session state", "OpenCode session state",
-		"grok process", "opencode process",
-		"Grok", "Gemini",
-		"grok", "gemini",
+		"grok session state", "Pi session state",
+		"grok process", "pi process",
+		"Grok", "Pi",
+		"grok", "pi",
 	)
 	return repl.Replace(body)
 }
@@ -716,7 +711,7 @@ func SyncDeviceSwitchSkillForTool(agentID, tool string, enabled bool, logger *sl
 		SyncGrokDeviceSwitchSkill(agentID, enabled, logger)
 	case ToolCodex, ToolCustomCodex:
 		SyncCodexDeviceSwitchSkill(agentID, enabled, logger)
-	case ToolGeminiAPI, ToolCustomOpenCode:
-		SyncGeminiDeviceSwitchSkill(agentID, enabled, logger)
+	case ToolPi:
+		SyncPiDeviceSwitchSkill(agentID, enabled, logger)
 	}
 }

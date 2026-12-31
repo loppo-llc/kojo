@@ -157,25 +157,25 @@ func TestFitAgentSyncSessions_RejectsUnfinishedNativeGoalRowWhenOverCap(t *testi
 	}
 }
 
-func geminiWireForTest(body string) *geminiSessionWire {
-	return &geminiSessionWire{
-		Refs: []geminiSessionRefWire{
-			{SessionID: "6b0f37f5-5d76-47ea-9d50-3a3add9c3936"},
-			{Name: "key-0c1d2e3f-4a5b-4c6d-8e7f-901234567890", SessionID: "6b0f37f5-5d76-47ea-9d50-3a3add9c3936"},
+func piWireForTest(body string) *piSessionWire {
+	return &piSessionWire{
+		Refs: []piSessionRefWire{
+			{SessionFile: "2026-10-15T09-13-6b0f37f5.jsonl"},
+			{Name: "key-0c1d2e3f-4a5b-4c6d-8e7f-901234567890", SessionFile: "2026-10-15T09-13-6b0f37f5.jsonl"},
 		},
-		Files: []geminiSessionFileWire{{
-			RelPath:    "session-2026-10-15T09-13-6b0f37f5.jsonl",
+		Files: []piSessionFileWire{{
+			RelPath:    "2026-10-15T09-13-6b0f37f5.jsonl",
 			ContentB64: base64.StdEncoding.EncodeToString([]byte(body)),
 		}},
 	}
 }
 
-func TestFitAgentSyncSessions_GeminiIsOneArtifact(t *testing.T) {
+func TestFitAgentSyncSessions_PiIsOneArtifact(t *testing.T) {
 	base := func() *peerAgentSyncRequest {
 		return &peerAgentSyncRequest{
 			SourceDeviceID: "src", Agent: &store.AgentRecord{ID: "ag_x"},
-			Messages:      []*store.MessageRecord{{ID: "m1", AgentID: "ag_x", Role: "user", Content: "hi"}},
-			GeminiSession: geminiWireForTest(strings.Repeat("g", 2048)),
+			Messages:  []*store.MessageRecord{{ID: "m1", AgentID: "ag_x", Role: "user", Content: "hi"}},
+			PiSession: piWireForTest(strings.Repeat("g", 2048)),
 		}
 	}
 	full, err := json.Marshal(base())
@@ -189,8 +189,8 @@ func TestFitAgentSyncSessions_GeminiIsOneArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept != 1 || skipped != 0 || req.GeminiSession == nil || len(req.GeminiSession.Refs) != 2 || len(req.GeminiSession.Files) != 1 {
-		t.Fatalf("kept=%d skipped=%d gemini=%+v", kept, skipped, req.GeminiSession)
+	if kept != 1 || skipped != 0 || req.PiSession == nil || len(req.PiSession.Refs) != 2 || len(req.PiSession.Files) != 1 {
+		t.Fatalf("kept=%d skipped=%d pi=%+v", kept, skipped, req.PiSession)
 	}
 	if got, _ := json.Marshal(req); len(got) != len(full) {
 		t.Fatalf("size changed: %d != %d", len(got), len(full))
@@ -202,11 +202,11 @@ func TestFitAgentSyncSessions_GeminiIsOneArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept != 0 || skipped != 1 || req.GeminiSession != nil {
-		t.Fatalf("kept=%d skipped=%d gemini=%+v", kept, skipped, req.GeminiSession)
+	if kept != 0 || skipped != 1 || req.PiSession != nil {
+		t.Fatalf("kept=%d skipped=%d pi=%+v", kept, skipped, req.PiSession)
 	}
-	if len(req.TransferSkips) != 1 || req.TransferSkips[0].Path != "gemini-session/6b0f37f5-5d76-47ea-9d50-3a3add9c3936" ||
-		req.TransferSkips[0].SizeBytes < 2048 || req.TransferSkips[0].SizeBytes > 2050 { // base64 DecodedLen upper bound
+	if len(req.TransferSkips) != 1 || req.TransferSkips[0].Path != "pi-session/2026-10-15T09-13-6b0f37f5.jsonl" ||
+		req.TransferSkips[0].SizeBytes < 2048 || req.TransferSkips[0].SizeBytes > 2050 {
 		t.Fatalf("skips=%+v", req.TransferSkips)
 	}
 	if got, _ := json.Marshal(req); int64(len(got)) > int64(len(full)-1) {
@@ -214,24 +214,24 @@ func TestFitAgentSyncSessions_GeminiIsOneArtifact(t *testing.T) {
 	}
 }
 
-func TestSplitAgentSyncIntoChunks_GeminiRidesBegin(t *testing.T) {
+func TestSplitAgentSyncIntoChunks_PiRidesBegin(t *testing.T) {
 	payload := &peerAgentSyncRequest{
 		SourceDeviceID: "src", OpID: "op", Agent: &store.AgentRecord{ID: "ag_x"},
-		GeminiSession: geminiWireForTest(strings.Repeat("g", 4096)),
+		PiSession: piWireForTest(strings.Repeat("g", 4096)),
 	}
 	est, err := estimateAgentSyncRawSize(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if est < 4096 {
-		t.Fatalf("estimate %d ignores gemini files", est)
+		t.Fatalf("estimate %d ignores pi files", est)
 	}
 	begin, _, err := splitAgentSyncIntoChunks(payload, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if begin.GeminiSession == nil || len(begin.GeminiSession.Files) != 1 || len(begin.GeminiSession.Refs) != 2 {
-		t.Fatalf("begin gemini = %+v", begin.GeminiSession)
+	if begin.PiSession == nil || len(begin.PiSession.Files) != 1 || len(begin.PiSession.Refs) != 2 {
+		t.Fatalf("begin pi = %+v", begin.PiSession)
 	}
 	raw, err := json.Marshal(begin)
 	if err != nil {
@@ -243,7 +243,7 @@ func TestSplitAgentSyncIntoChunks_GeminiRidesBegin(t *testing.T) {
 	if err := dec.Decode(&back); err != nil {
 		t.Fatalf("strict decode of begin: %v", err)
 	}
-	if back.GeminiSession == nil || back.GeminiSession.Refs[1].Name != payload.GeminiSession.Refs[1].Name {
-		t.Fatalf("round trip lost gemini: %+v", back.GeminiSession)
+	if back.PiSession == nil || back.PiSession.Refs[1].Name != payload.PiSession.Refs[1].Name {
+		t.Fatalf("round trip lost pi: %+v", back.PiSession)
 	}
 }

@@ -66,14 +66,17 @@ var userTools = map[string]bool{
 	"claude":         true,
 	"codex":          true,
 	"grok":           true,
-	toolGemini:       true,
+	toolPi:           true,
 	toolGeminiAgy:    true,
 	toolCustomClaude: true,
 }
 
 // legacySessionTools maps pre-rename PTY tool identifiers to current ones.
-// "gemini" became "gemini-api" when toolGeminiAgy was added.
-var legacySessionTools = map[string]string{"custom": toolCustomClaude, "gemini": toolGemini}
+var legacySessionTools = map[string]string{
+	"custom":     toolCustomClaude,
+	"gemini":     toolPi,
+	"gemini-api": toolPi,
+}
 
 // NormalizeToolName rewrites a legacy PTY tool identifier to its current
 // name. Unknown values pass through so isAllowedTool still rejects them.
@@ -184,8 +187,8 @@ func (m *Manager) Create(tool, workDir string, args []string, yoloMode bool, par
 	var runArgs []string
 	if !userTools[tool] {
 		runArgs, toolSessionID = platformBuildInternalToolArgs(id, tool, workDir, args)
-	} else if actualTool == toolGemini {
-		toolSessionID, runArgs = assignGeminiSessionID(args)
+	} else if actualTool == toolPi {
+		toolSessionID, runArgs = assignPiSessionID(args)
 	} else {
 		toolSessionID, runArgs = assignClaudeSessionID(actualTool, args)
 	}
@@ -198,8 +201,8 @@ func (m *Manager) Create(tool, workDir string, args []string, yoloMode bool, par
 		if lerr != nil {
 			return nil, lerr
 		}
-		if actualTool == toolGemini {
-			if sid := launchedGeminiSessionID(launchArgs); sid != "" {
+		if actualTool == toolPi {
+			if sid := launchedPiSessionID(launchArgs); sid != "" {
 				toolSessionID = sid
 			}
 		}
@@ -331,8 +334,8 @@ func (m *Manager) Restart(id string) (*Session, error) {
 			clearRestarting()
 			return nil, lerr
 		}
-		if actualTool == toolGemini {
-			if sid := launchedGeminiSessionID(launchArgs); sid != "" {
+		if actualTool == toolPi {
+			if sid := launchedPiSessionID(launchArgs); sid != "" {
 				toolSessionID = sid
 			}
 		}
@@ -754,8 +757,6 @@ func yoloNativeFlag(tool string) string {
 		return "--dangerously-skip-permissions"
 	case "codex":
 		return "--dangerously-bypass-approvals-and-sandbox"
-	case toolGemini:
-		return "--auto"
 	case toolGeminiAgy:
 		return "--dangerously-skip-permissions"
 	default:
@@ -773,11 +774,6 @@ func appendYoloFlag(tool string, args []string, yoloMode bool) []string {
 	}
 	flag := yoloNativeFlag(tool)
 	if flag == "" {
-		return args
-	}
-	if tool == toolGemini && geminiHasApprovalMode(args) {
-		// The user already turned auto-approval on (--auto or one of
-		// its aliases); a second flag would be redundant.
 		return args
 	}
 	for _, a := range args {
@@ -906,11 +902,11 @@ func buildRestartArgs(tool string, origArgs []string, toolSessionID string) []st
 			return append(args, "--continue")
 		}
 
-	case toolGemini:
-		return buildGeminiRestartArgs(origArgs, toolSessionID)
+	case toolPi:
+		return buildPiRestartArgs(origArgs, toolSessionID)
 
 	case toolGeminiAgy:
-		return buildAgyRestartArgs(origArgs, toolSessionID)
+		return buildAgyRestartArgs(origArgs)
 
 	default:
 		// Internal tools (tmux/shell) use platform-specific restart args
@@ -940,9 +936,9 @@ func ToolAvailability() map[string]ToolInfo {
 			result[tool] = ToolInfo{Available: err == nil, Path: claudePath}
 			continue
 		}
-		if tool == toolGemini && runtime.GOOS == "windows" {
+		if tool == toolPi && runtime.GOOS == "windows" {
 			// The isolated launcher is a POSIX sh wrapper with a key FIFO
-			// (see toolGemini).
+			// (see toolPi).
 			result[tool] = ToolInfo{}
 			continue
 		}

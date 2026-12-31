@@ -155,19 +155,15 @@ type peerAgentSyncRequest struct {
 	// session starts on target).
 	GrokSession *grokSessionWire `json:"grok_session,omitempty"`
 
-	// GeminiSession carries the gemini agent's OpenCode session refs
-	// (main `.opencode-home/kojo/session_id` plus per-SessionKey thread
-	// refs) and an `opencode export` of each session they point at.
-	// Target stages the exports under .opencode-home/kojo/pending-import
-	// and `opencode import`s them (re-homed to ITS agent dir) before the
-	// next turn, so `opencode run -s <id>` continues the conversation.
-	// Absent for non-gemini agents and gemini agents with no live
-	// session; the receiver treats absence as authoritative and purges
-	// target-local gemini refs. The wire key is "opencode_session" (the
-	// gemini-cli era used "gemini_session" with incompatible contents,
-	// so a mixed-version pair degrades to a fresh session, never to a
-	// misparsed one).
-	GeminiSession *geminiSessionWire `json:"opencode_session,omitempty"`
+	// PiSession carries the Pi agent's kojo resume refs (main + per-SessionKey
+	// threads) and their .jsonl session files. Target rewrites each file's
+	// SessionHeader.cwd to target's agentDir before committing.
+	PiSession *piSessionWire `json:"pi_session,omitempty"`
+
+	// LegacyOpenCodeSession accepts the retired "opencode_session" wire key
+	// from older peers so DisallowUnknownFields does not 400. Its payload is
+	// safely skipped and surfaced as an obsolete_opencode_format skip notice.
+	LegacyOpenCodeSession json.RawMessage `json:"opencode_session,omitempty"`
 
 	// CodexSession carries Codex app-server thread refs plus their
 	// rollout JSONLs and sqlite metadata so `thread/resume` on target
@@ -330,24 +326,27 @@ type grokSessionFileWire struct {
 	ContentB64 string `json:"content_b64"`
 }
 
-// geminiSessionWire is the JSON shape of a transferred gemini (OpenCode)
-// session set. Refs name the resume pointers (Name "" = main ref,
-// "key-<uuid>" = per-SessionKey thread ref); Files carry one
-// `opencode export` JSON per referenced session, named "<sessionID>.json".
-// Content is base64 so the envelope stays text-only.
-type geminiSessionWire struct {
-	Refs  []geminiSessionRefWire  `json:"refs,omitempty"`
-	Files []geminiSessionFileWire `json:"files,omitempty"`
+// piSessionWire is the JSON shape of a transferred Pi session set.
+// Refs name the resume pointers (Name "" = main ref, "key-<uuid>" = per-key
+// thread ref); Files carry the raw .jsonl session files encoded as base64.
+type piSessionWire struct {
+	Refs  []piSessionRefWire  `json:"refs,omitempty"`
+	Files []piSessionFileWire `json:"files,omitempty"`
 }
 
-type geminiSessionRefWire struct {
-	Name      string `json:"name,omitempty"`
-	SessionID string `json:"session_id"`
+type piSessionRefWire struct {
+	Name        string `json:"name,omitempty"`
+	SessionFile string `json:"session_file"`
 }
 
-type geminiSessionFileWire struct {
+type piSessionFileWire struct {
 	RelPath    string `json:"rel_path"`
 	ContentB64 string `json:"content_b64"`
+}
+
+func hasNonNullRawJSON(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
 }
 
 type codexSessionWire struct {
@@ -658,28 +657,38 @@ func (s *Server) applyPeerAgentSync(w http.ResponseWriter, r *http.Request, req 
 		}
 	}
 
-	// gemini session: optional; decode before touching disk / DB.
-	var decodedGemini *agent.GeminiSessionTransfer
-	if req.GeminiSession != nil && len(req.GeminiSession.Files) > 0 {
-		decodedGemini = &agent.GeminiSessionTransfer{
-			Refs:  make([]agent.GeminiSessionRef, 0, len(req.GeminiSession.Refs)),
-			Files: make([]agent.GeminiSessionFile, 0, len(req.GeminiSession.Files)),
+	// pi session: optional; decode before touching disk / DB.
+	var decodedPi *agent.PiSessionTransfer
+	if req.PiSession != nil && len(req.PiSession.Files) > 0 {
+		decodedPi = &agent.PiSessionTransfer{
+			Refs:  make([]agent.PiSessionRef, 0, len(req.PiSession.Refs)),
+			Files: make([]agent.PiSessionFile, 0, len(req.PiSession.Files)),
 		}
-		for _, r := range req.GeminiSession.Refs {
-			decodedGemini.Refs = append(decodedGemini.Refs, agent.GeminiSessionRef{
-				Name: r.Name, SessionID: r.SessionID,
+		for _, r := range req.PiSession.Refs {
+			decodedPi.Refs = append(decodedPi.Refs, agent.PiSessionRef{
+				Name: r.Name, SessionFile: r.SessionFile,
 			})
 		}
-		for i, gf := range req.GeminiSession.Files {
-			body, ok := decodeSyncB64(w, "opencode_session.files", i, gf.ContentB64)
+		for i, pf := range req.PiSession.Files {
+			body, ok := decodeSyncB64(w, "pi_session.files", i, pf.ContentB64)
 			if !ok {
 				return
 			}
-			decodedGemini.Files = append(decodedGemini.Files, agent.GeminiSessionFile{
-				RelPath: gf.RelPath,
+			decodedPi.Files = append(decodedPi.Files, agent.PiSessionFile{
+				RelPath: pf.RelPath,
 				Content: body,
 			})
 		}
+	}
+	// Legacy OpenCode session sent by an older peer: safely skip and surface
+	// an owner-facing obsolete notice via TransferSkips.
+	if decodedPi == nil && hasNonNullRawJSON(req.LegacyOpenCodeSession) {
+		s.logger.Warn("peer agent-sync: skipping obsolete opencode_session payload",
+			"agent", req.Agent.ID)
+		req.TransferSkips = append(req.TransferSkips, agent.SkippedSessionFile{
+			Path:   "opencode_session",
+			Reason: "obsolete_opencode_format",
+		})
 	}
 
 	// codex session: optional. Decode rollout JSONLs before any DB /
@@ -791,18 +800,18 @@ func (s *Server) applyPeerAgentSync(w http.ResponseWriter, r *http.Request, req 
 		return
 	}
 
-	// Gemini follows the same authoritative-snapshot rule: absence purges
-	// target-local refs and chat logs so a later gemini turn starts fresh
-	// (with the canonical-history fallback) instead of resuming divergent
-	// target history.
-	var geminiCommit, geminiRollback func()
-	var gmerr error
-	if decodedGemini == nil {
-		geminiCommit, geminiRollback, gmerr = agent.StageGeminiSessionCleanup(req.Agent.ID)
+	// Pi follows the same authoritative-snapshot rule: absence purges
+	// target-local refs so a later Pi turn starts fresh (with the canonical-
+	// history fallback) instead of resuming divergent target history.
+	var piCommit func() error
+	var piRollback func()
+	var pmerr error
+	if decodedPi == nil {
+		piCommit, piRollback, pmerr = agent.StagePiSessionCleanup(req.Agent.ID)
 	} else {
-		geminiCommit, geminiRollback, gmerr = agent.StageGeminiSession(req.Agent.ID, decodedGemini)
+		piCommit, piRollback, pmerr = agent.StagePiSession(req.Agent.ID, decodedPi)
 	}
-	if gmerr != nil {
+	if pmerr != nil {
 		if sessionRollback != nil {
 			sessionRollback()
 		}
@@ -812,10 +821,10 @@ func (s *Server) applyPeerAgentSync(w http.ResponseWriter, r *http.Request, req 
 		if codexRollback != nil {
 			codexRollback()
 		}
-		s.logger.Error("peer agent-sync: gemini session stage failed",
-			"agent", req.Agent.ID, "err", gmerr)
+		s.logger.Error("peer agent-sync: pi session stage failed",
+			"agent", req.Agent.ID, "err", pmerr)
 		writeError(w, http.StatusInternalServerError, "internal",
-			"gemini session stage: "+gmerr.Error())
+			"pi session stage: "+pmerr.Error())
 		return
 	}
 
@@ -859,8 +868,8 @@ func (s *Server) applyPeerAgentSync(w http.ResponseWriter, r *http.Request, req 
 		if codexRollback != nil {
 			codexRollback()
 		}
-		if geminiRollback != nil {
-			geminiRollback()
+		if piRollback != nil {
+			piRollback()
 		}
 		if fullSyncRequired {
 			writeError(w, http.StatusConflict, "full_sync_required",
@@ -900,8 +909,8 @@ func (s *Server) applyPeerAgentSync(w http.ResponseWriter, r *http.Request, req 
 		if codexRollback != nil {
 			codexRollback()
 		}
-		if geminiRollback != nil {
-			geminiRollback()
+		if piRollback != nil {
+			piRollback()
 		}
 		writeError(w, http.StatusConflict, "sealed",
 			"agent data is sealed in an encrypted archive here; refusing sync")
@@ -921,8 +930,8 @@ func (s *Server) applyPeerAgentSync(w http.ResponseWriter, r *http.Request, req 
 		if codexRollback != nil {
 			codexRollback()
 		}
-		if geminiRollback != nil {
-			geminiRollback()
+		if piRollback != nil {
+			piRollback()
 		}
 		writeError(w, http.StatusInternalServerError, "internal",
 			"merge receiver-owned settings: "+err.Error())
@@ -954,8 +963,8 @@ func (s *Server) applyPeerAgentSync(w http.ResponseWriter, r *http.Request, req 
 		if codexRollback != nil {
 			codexRollback()
 		}
-		if geminiRollback != nil {
-			geminiRollback()
+		if piRollback != nil {
+			piRollback()
 		}
 		s.logger.Error("peer agent-sync: store apply failed; rolled back session files",
 			"agent", req.Agent.ID, "err", err)
@@ -973,8 +982,10 @@ func (s *Server) applyPeerAgentSync(w http.ResponseWriter, r *http.Request, req 
 	if codexCommit != nil {
 		codexCommit()
 	}
-	if geminiCommit != nil {
-		geminiCommit()
+	if piCommit != nil {
+		if cerr := piCommit(); cerr != nil {
+			s.logger.Warn("peer agent-sync: pi session commit failed", "agent", req.Agent.ID, "err", cerr)
+		}
 	}
 
 	// Hub-local settings overrides (internal/agent/hub_local_update.go):

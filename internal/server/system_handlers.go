@@ -417,6 +417,7 @@ func (s *Server) startRestartDrain(wakeID, wakeSessionKey string) {
 			// restart doesn't strand a live CLI holding session files.
 			s.agents.CloseAllClaudeSessions()
 			s.agents.CloseAllAgySessions()
+			s.agents.CloseAllPiSessions()
 		}
 		// Arm the wake marker BEFORE the trigger: the trigger cancels
 		// the signal ctx and main's shutdown (store close, exec) starts

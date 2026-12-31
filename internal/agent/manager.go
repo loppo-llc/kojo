@@ -522,12 +522,11 @@ func NewManager(logger *slog.Logger) (*Manager, error) {
 			ToolClaude:         NewClaudeBackend(logger),
 			ToolCodex:          NewCodexBackend(logger),
 			ToolGrok:           NewGrokBackend(logger),
-			ToolGeminiAgy:      NewAgyBackend(logger),
-			ToolGeminiAPI:      NewGeminiBackend(logger, creds),
-			ToolCustomClaude:   NewCustomClaudeBackend(logger, creds),
-			ToolCustomCodex:    NewCustomCodexBackend(logger, creds),
-			ToolCustomBare:     NewCustomBareBackend(logger, creds),
-			ToolCustomOpenCode: NewCustomOpenCodeBackend(logger, creds),
+			ToolGeminiAgy:    NewAgyBackend(logger),
+			ToolPi:           NewPiBackend(logger, creds),
+			ToolCustomClaude: NewCustomClaudeBackend(logger, creds),
+			ToolCustomCodex:  NewCustomCodexBackend(logger, creds),
+			ToolCustomBare:   NewCustomBareBackend(logger, creds),
 		},
 		store:              st,
 		creds:              creds,
@@ -664,7 +663,7 @@ func NewManager(logger *slog.Logger) (*Manager, error) {
 	// (self-deleted) within milliseconds; any still present at startup
 	// were orphaned by a previous process dying mid-launch. The legacy
 	// gemini-cli launch dir is swept too: its wrappers held the API key.
-	sweepGeminiPTYLaunchDirs(time.Now())
+	sweepPiPTYLaunchDirs(time.Now())
 
 	return m, nil
 }
@@ -1514,7 +1513,7 @@ func validateUpdateConfigPure(cfg *AgentUpdateConfig) (nextCronMessage string, c
 		}
 	}
 	if cfg.MaxOutputTokens != nil && !ValidMaxOutputTokens(*cfg.MaxOutputTokens) {
-		return "", false, fmt.Errorf("unsupported maxOutputTokens: %d (must be 0..%d)", *cfg.MaxOutputTokens, GeminiMaxOutputTokensLimit)
+		return "", false, fmt.Errorf("unsupported maxOutputTokens: %d (must be 0..%d)", *cfg.MaxOutputTokens, PiMaxOutputTokensLimit)
 	}
 	return nextCronMessage, cronMessageDirty, nil
 }
@@ -1643,8 +1642,8 @@ func (m *Manager) Update(id string, cfg AgentUpdateConfig) (updated *Agent, retE
 		m.mu.Unlock()
 		return nil, fmt.Errorf("customBaseURL is required for %s tool", prospTool)
 	}
-	if NormalizeToolName(prospTool) == ToolCustomOpenCode {
-		if err := ValidateCustomOpenCodeConfig(prospBaseURL, prospModel); err != nil {
+	if NormalizeToolName(prospTool) == ToolPi && strings.TrimSpace(prospBaseURL) != "" {
+		if err := ValidatePiCustomConfig(prospBaseURL, prospModel); err != nil {
 			m.mu.Unlock()
 			return nil, err
 		}
@@ -2846,8 +2845,8 @@ func (m *Manager) chatOneShot(ctx context.Context, agentID string, userMessage s
 			resetErr = deleteCodexThreadRefStrict(agentID, sessionKey)
 		case ToolGrok:
 			resetErr = deleteGrokThreadRefStrict(agentID, sessionKey)
-		case ToolGeminiAPI, ToolCustomOpenCode:
-			resetErr = deleteGeminiThreadRefStrict(agentID, sessionKey)
+		case ToolPi:
+			resetErr = deletePiThreadRefStrict(agentID, sessionKey)
 		case ToolGeminiAgy:
 			resetErr = deleteAgyThreadRefStrict(agentID, sessionKey)
 		}
@@ -3908,8 +3907,8 @@ func (m *Manager) CanResumeSession(agentID, sessionKey string) bool {
 		return codexCanResumeSession(agentID, sessionKey)
 	case ToolGrok:
 		return grokCanResumeSession(agentID, sessionKey)
-	case ToolGeminiAPI, ToolCustomOpenCode:
-		return geminiCanResumeSession(agentID, sessionKey)
+	case ToolPi:
+		return piCanResumeSession(agentID, sessionKey)
 	case ToolGeminiAgy:
 		return agyCanResumeSession(agentID, sessionKey)
 	}
@@ -5072,6 +5071,7 @@ func (m *Manager) Shutdown() {
 
 	m.cancelAllOneShots(cause)
 	m.CloseAllAgySessions()
+	m.CloseAllPiSessions()
 
 	m.save()
 }

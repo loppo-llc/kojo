@@ -182,7 +182,6 @@ func TestStageDatabasesConsistentAndSkipsNonSQLite(t *testing.T) {
 	createWALSQLite(t, filepath.Join(cfgDir, "credentials.db"), "creds", "cred-ok")
 	createWALSQLite(t, filepath.Join(home, ".codex", "state_5.sqlite"), "st", "codex-ok")
 	createWALSQLite(t, filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db"), "sums", "agy-ok")
-	createWALSQLite(t, filepath.Join(cfgDir, "agents", "ag_1", ".opencode-home", "data", "opencode", "opencode.db"), "oc", "opencode-ok")
 	createWALSQLite(t, filepath.Join(cfgDir, "agents", "ag_1", "memory", "notes.db"), "mem", "mem-ok")
 
 	// Empty and non-SQLite .db files must be skipped safely.
@@ -225,7 +224,6 @@ func TestStageDatabasesConsistentAndSkipsNonSQLite(t *testing.T) {
 		"kojo-db/credentials.db",
 		"provider-sqlite/codex/state_5.sqlite",
 		"provider-sqlite/agy/conversation_summaries.db",
-		"provider-sqlite/opencode/ag_1/opencode.db",
 		"agent-sqlite/ag_1/memory/notes.db",
 	}
 	if len(got) != len(wantPaths) {

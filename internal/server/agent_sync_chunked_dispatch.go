@@ -244,7 +244,7 @@ func splitAgentSyncIntoChunks(payload *peerAgentSyncRequest, budgetBytes int) (b
 		Memory:                    payload.Memory,
 		AgentToken:                payload.AgentToken,
 		GrokSession:               payload.GrokSession,
-		GeminiSession:             payload.GeminiSession,
+		PiSession:                 payload.PiSession,
 		Credentials:               payload.Credentials,
 		CustomAPIKey:              payload.CustomAPIKey,
 		SinceMessageSeq:           payload.SinceMessageSeq,
@@ -428,9 +428,9 @@ func estimateAgentSyncRawSize(payload *peerAgentSyncRequest) (int64, error) {
 	if payload.GrokSession != nil {
 		grokHeader = &grokSessionWire{SessionID: payload.GrokSession.SessionID}
 	}
-	var geminiHeader *geminiSessionWire
-	if payload.GeminiSession != nil {
-		geminiHeader = &geminiSessionWire{Refs: payload.GeminiSession.Refs}
+	var piHeader *piSessionWire
+	if payload.PiSession != nil {
+		piHeader = &piSessionWire{Refs: payload.PiSession.Refs}
 	}
 	singletons := struct {
 		SourceDeviceID            string
@@ -440,7 +440,7 @@ func estimateAgentSyncRawSize(payload *peerAgentSyncRequest) (int64, error) {
 		Memory                    any
 		AgentToken                string
 		GrokSession               any
-		GeminiSession             any
+		PiSession                 any
 		Credentials               any
 		CustomAPIKey              any
 		SinceMessageSeq           int64
@@ -454,7 +454,7 @@ func estimateAgentSyncRawSize(payload *peerAgentSyncRequest) (int64, error) {
 		Memory:                    payload.Memory,
 		AgentToken:                payload.AgentToken,
 		GrokSession:               grokHeader,
-		GeminiSession:             geminiHeader,
+		PiSession:                 piHeader,
 		Credentials:               payload.Credentials,
 		CustomAPIKey:              payload.CustomAPIKey,
 		SinceMessageSeq:           payload.SinceMessageSeq,
@@ -475,11 +475,11 @@ func estimateAgentSyncRawSize(payload *peerAgentSyncRequest) (int64, error) {
 			total += int64(len(b)) + 1
 		}
 	}
-	if payload.GeminiSession != nil {
-		for _, f := range payload.GeminiSession.Files {
+	if payload.PiSession != nil {
+		for _, f := range payload.PiSession.Files {
 			b, merr := json.Marshal(f)
 			if merr != nil {
-				return 0, fmt.Errorf("estimate gemini_session_file: %w", merr)
+				return 0, fmt.Errorf("estimate pi_session_file: %w", merr)
 			}
 			total += int64(len(b)) + 1
 		}

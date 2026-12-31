@@ -59,6 +59,7 @@ func (m *Manager) ResetData(id string) error {
 	// cleared. Returning success with a resumable old Agy conversation
 	// would let forgotten content reappear on the next turn.
 	m.closeAgySessionSync(id)
+	m.closePiSessionSync(id)
 	if _, err := clearAgySessionCounted(id); err != nil {
 		return fmt.Errorf("reset: clear agy sessions: %w", err)
 	}
@@ -87,11 +88,8 @@ func (m *Manager) ResetData(id string) error {
 	clearClaudeSession(id, m.logger)
 	clearGrokSession(id)
 	clearCodexSession(id)
-	// OpenCode home (sessions, kojo session refs and the config,
-	// regenerated on the next turn) and the pre-OpenCode
-	// .gemini-cli-home. Under the gemini transfer lock, hence here
-	// rather than in the memorySyncMu region.
-	clearGeminiHome(id, m.logger)
+	// Pi home (.pi-home: sessions, kojo session refs and configs).
+	clearPiHome(id, m.logger)
 
 	// Hold the per-agent memory-sync lock around the entire on-
 	// disk wipe + recreate + post-reset sync so concurrent CRUD /
@@ -318,6 +316,7 @@ func (m *Manager) Archive(id, passcode string) error {
 	// plaintext files after the seal.
 	m.closeClaudeSessionSync(id)
 	m.closeAgySessionSync(id)
+	m.closePiSessionSync(id)
 
 	if already {
 		if err := m.waitOneShotClear(id); err != nil {
@@ -604,6 +603,7 @@ func (m *Manager) Delete(id string) error {
 	// agent dir, so the RemoveAll below doesn't reach them).
 	m.closeClaudeSessionSync(id)
 	m.closeAgySessionSync(id)
+	m.closePiSessionSync(id)
 	clearClaudeSession(id, m.logger)
 
 	// Close cached memory index before removing directory
@@ -2369,13 +2369,14 @@ func (m *Manager) ResetSession(agentID string) error {
 				"agent", agentID,
 				"filesRemoved", files, "threadsRemoved", threads)
 		}
-	case ToolGeminiAPI, ToolCustomOpenCode:
-		files, cerr := clearGeminiSessionCounted(agentID)
+	case ToolPi:
+		m.closePiSessionSync(agentID)
+		files, cerr := clearPiSessionCounted(agentID)
 		if cerr != nil {
-			m.logger.Warn("CLI session reset: gemini clear partial failure",
+			m.logger.Warn("CLI session reset: pi clear partial failure",
 				"agent", agentID, "err", cerr, "filesRemoved", files)
 		} else {
-			m.logger.Debug("CLI session reset: gemini cleared",
+			m.logger.Debug("CLI session reset: pi cleared",
 				"agent", agentID, "filesRemoved", files)
 		}
 	case ToolGeminiAgy:
