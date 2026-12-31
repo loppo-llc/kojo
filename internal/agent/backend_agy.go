@@ -20,11 +20,16 @@ import (
 )
 
 // AgyBackend implements ChatBackend for the "gemini-agy" tool: the
-// Antigravity CLI (`agy`), Google's successor to gemini-cli. It runs agy
-// headlessly with --input-format/--output-format stream-json: the user
+// Antigravity CLI (`agy`), Google's successor to gemini-cli. It drives agy
+// headlessly with --input-format/--output-format stream-json: each user
 // message goes in as one NDJSON "user" event on stdin (no ARG_MAX limit,
-// no flag injection through a leading "-"), stdin is closed, and agy
-// exits once that turn's "result" event is out.
+// no flag injection through a leading "-").
+//
+// Main-chat turns (non-OneShot, empty SessionKey) reuse a persistent live
+// agy process across turns by default (see agy_persistent.go), keeping
+// stdin open and refreshing .agents/rules/kojo-system-*.md before each
+// turn. OneShot and keyed thread turns use the per-turn spawn path, where
+// stdin is closed immediately and agy exits after its "result" event.
 //
 // agy signs in with the operator's Google account (cached credentials in
 // the macOS Keychain / ~/.gemini), like claude or grok use the operator's
@@ -32,15 +37,35 @@ import (
 //
 // Session continuity: the conversation id of the first turn (init /
 // result events) is stored per ChatOptions.SessionKey under
-// <agentDir>/.agy/ and replayed with --conversation <id>. --continue is
-// never used: it picks the most recent conversation for the cwd, which
-// would let a Slack thread take over the agent's own conversation.
+// <agentDir>/.agy/ and replayed with --conversation <id> whenever a new
+// process is spawned. --continue is never used: it picks the most recent
+// conversation for the cwd, which would let a Slack thread take over the
+// agent's own conversation.
 type AgyBackend struct {
 	logger *slog.Logger
+
+	// ephemeral disables the persistent-session pool (used by tests that
+	// exercise the per-turn spawn path explicitly).
+	ephemeral bool
+
+	sessMu           sync.Mutex
+	sessions         map[string]*agyPersistentSession
+	onBackgroundTurn BackgroundTurnFunc
 }
 
 func NewAgyBackend(logger *slog.Logger) *AgyBackend {
-	return &AgyBackend{logger: logger}
+	return &AgyBackend{
+		logger:   logger,
+		sessions: make(map[string]*agyPersistentSession),
+	}
+}
+
+// SetBackgroundTurnHandler registers the Manager callback used to surface
+// unsolicited turns arriving on a persistent agy process while idle.
+func (b *AgyBackend) SetBackgroundTurnHandler(fn BackgroundTurnFunc) {
+	b.sessMu.Lock()
+	b.onBackgroundTurn = fn
+	b.sessMu.Unlock()
 }
 
 func (b *AgyBackend) Name() string { return ToolGeminiAgy }
@@ -150,6 +175,16 @@ func agyUserMessageLine(text string) ([]byte, error) {
 }
 
 func (b *AgyBackend) Chat(ctx context.Context, agent *Agent, userMessage string, systemPrompt string, opts ChatOptions) (<-chan ChatEvent, error) {
+	// Persistent-session fast path: the agent's main chat (non-OneShot,
+	// empty SessionKey) reuses one live agy process across turns by default.
+	// OneShot and keyed thread turns keep the per-turn spawn model below.
+	if persistentSessionsEnabled() && !b.ephemeral && !opts.OneShot && opts.SessionKey == "" {
+		return b.chatViaSession(ctx, agent, userMessage, systemPrompt, opts)
+	}
+	return b.chatPerTurn(ctx, agent, userMessage, systemPrompt, opts)
+}
+
+func (b *AgyBackend) chatPerTurn(ctx context.Context, agent *Agent, userMessage string, systemPrompt string, opts ChatOptions) (<-chan ChatEvent, error) {
 	bin := agyPath()
 	if bin == "" {
 		return nil, fmt.Errorf("agy (Antigravity CLI) not found in PATH")
@@ -194,6 +229,9 @@ func (b *AgyBackend) Chat(ctx context.Context, agent *Agent, userMessage string,
 	if err != nil {
 		return nil, fmt.Errorf("render agy MCP config: %w", err)
 	}
+	// Release any persistent main-chat session holding a different mcp_config.json
+	// so this per-turn call does not block until the 30-minute idle reap.
+	b.evictConflictingSession(agent.ID, mcpConfig)
 	// The shared prompt goes to the always_on rules, which agy reads again
 	// for a resumed conversation; every turn of the agent shares them. The
 	// per-call extra (thread / Slack context) goes to a custom agent named
@@ -513,6 +551,12 @@ type agyStreamResult struct {
 	// classifyAgyError.
 	errorSuperseded  bool
 	lastResponseDone int
+	// resultUsage carries the raw usage from the terminal "result" event
+	// (conversation-cumulative in agy >= 1.6). usedStepUsage is true when
+	// usage was summed from per-step DONE step_update events instead, so
+	// callers know usage is already per-turn.
+	resultUsage   *Usage
+	usedStepUsage bool
 }
 
 type agyUsage struct {
@@ -544,6 +588,7 @@ type agyStreamEvent struct {
 		TextDelta      string       `json:"text_delta"`
 		ThinkingDelta  string       `json:"thinking_delta"`
 		ToolInfo       *agyToolInfo `json:"tool_info"`
+		Usage          *agyUsage    `json:"usage"`
 	} `json:"step_update"`
 	Status string `json:"status"`
 	Error  string `json:"error"`
@@ -558,6 +603,283 @@ type agyStreamEvent struct {
 			DisplayName string `json:"display_name"`
 		} `json:"denied_actions"`
 	} `json:"result"`
+}
+
+// agyTurnAccumulator accumulates one turn's stream-json events. Shared by
+// both the per-turn parseAgyStream path and the persistent agyPersistentSession
+// readLoop (which creates a fresh accumulator for each turn).
+type agyTurnAccumulator struct {
+	logger   *slog.Logger
+	send     func(ChatEvent) bool
+	onResult func()
+	thought  func(convID string, idx int) (string, bool)
+
+	res              *agyStreamResult
+	textBuf          strings.Builder
+	thinkBuf         strings.Builder
+	lastTextStep     int
+	lastFatalLine    string
+	toolUses         []ToolUse
+	toolStarted      map[int]bool
+	toolDone         map[int]bool
+	thoughtDone      map[int]bool
+	thoughtPending   []int // agent_response steps whose thought was not readable by DONE
+	lastResponseDone int
+	lastErrorStep    int
+	stepUsage        Usage
+	stepUsageSeen    map[int]bool
+	hasStepUsage     bool
+	cancelled        bool
+}
+
+func newAgyTurnAccumulator(logger *slog.Logger, convID string, send func(ChatEvent) bool, onResult func(), thought func(convID string, idx int) (string, bool)) *agyTurnAccumulator {
+	return &agyTurnAccumulator{
+		logger:           logger,
+		send:             send,
+		onResult:         onResult,
+		thought:          thought,
+		res:              &agyStreamResult{conversationID: convID},
+		lastTextStep:     -1,
+		toolStarted:      map[int]bool{},
+		toolDone:         map[int]bool{},
+		thoughtDone:      map[int]bool{},
+		lastResponseDone: -1,
+		lastErrorStep:    -1,
+		stepUsageSeen:    map[int]bool{},
+	}
+}
+
+func (a *agyTurnAccumulator) emitThought(t string) bool {
+	if a.thinkBuf.Len() > 0 {
+		t = "\n\n" + t
+	}
+	a.thinkBuf.WriteString(t)
+	return a.send(ChatEvent{Type: "thinking", Delta: t})
+}
+
+// feedEvent processes one decoded agy stream-json event. Returns (isResult, ok),
+// where ok=false means send rejected an event (cancelled).
+func (a *agyTurnAccumulator) feedEvent(ev agyStreamEvent) (isResult bool, ok bool) {
+	switch ev.Event {
+	case "init":
+		if ev.ConversationID != "" {
+			a.res.conversationID = ev.ConversationID
+		}
+	case "step_update":
+		su := ev.StepUpdate
+		if su == nil {
+			return false, true
+		}
+		if su.ConversationID != "" && a.res.conversationID == "" {
+			a.res.conversationID = su.ConversationID
+		}
+		if su.State == "DONE" && su.Usage != nil && !a.stepUsageSeen[su.StepIndex] {
+			a.stepUsageSeen[su.StepIndex] = true
+			a.hasStepUsage = true
+			a.stepUsage.InputTokens += su.Usage.InputTokens
+			a.stepUsage.OutputTokens += su.Usage.OutputTokens + su.Usage.ThinkingTokens
+			a.stepUsage.CacheReadInputTokens += su.Usage.CacheReadTokens
+		}
+		if su.ThinkingDelta != "" {
+			a.thinkBuf.WriteString(su.ThinkingDelta)
+			if !a.send(ChatEvent{Type: "thinking", Delta: su.ThinkingDelta}) {
+				a.cancelled = true
+				return false, false
+			}
+		}
+		switch su.StepType {
+		case "error_message":
+			a.lastErrorStep = max(a.lastErrorStep, su.StepIndex)
+		case "agent_response":
+			if su.State == "DONE" {
+				a.lastResponseDone = max(a.lastResponseDone, su.StepIndex)
+			}
+			if a.thought != nil && !a.thoughtDone[su.StepIndex] && su.ThinkingDelta == "" {
+				convID := su.ConversationID
+				if convID == "" {
+					convID = a.res.conversationID
+				}
+				t, ok := a.thought(convID, su.StepIndex)
+				if (ok && t != "") || su.State == "DONE" {
+					a.thoughtDone[su.StepIndex] = true
+					if !ok && su.State == "DONE" {
+						a.thoughtPending = append(a.thoughtPending, su.StepIndex)
+					}
+				}
+				if t != "" && !a.emitThought(t) {
+					a.cancelled = true
+					return false, false
+				}
+			}
+			if su.TextDelta != "" {
+				delta := su.TextDelta
+				if a.lastTextStep != su.StepIndex && a.textBuf.Len() > 0 {
+					current := a.textBuf.String()
+					if !strings.HasSuffix(current, "\n\n") {
+						if strings.HasSuffix(current, "\n") {
+							delta = "\n" + delta
+						} else {
+							delta = "\n\n" + delta
+						}
+					}
+				}
+				a.lastTextStep = su.StepIndex
+				a.textBuf.WriteString(delta)
+				if !a.send(ChatEvent{Type: "text", Delta: delta}) {
+					a.cancelled = true
+					return false, false
+				}
+			}
+		case "tool":
+			id := "agy-step-" + strconv.Itoa(su.StepIndex)
+			name := su.ToolName
+			var input string
+			if su.ToolInfo != nil {
+				if name == "" {
+					name = su.ToolInfo.Name
+				}
+				input = agyRawJSON(su.ToolInfo.Parameters)
+			}
+			if !a.toolStarted[su.StepIndex] {
+				a.toolStarted[su.StepIndex] = true
+				a.toolUses = append(a.toolUses, ToolUse{ID: id, Name: name, Input: input})
+				if !a.send(ChatEvent{Type: "tool_use", ToolUseID: id, ToolName: name, ToolInput: input}) {
+					a.cancelled = true
+					return false, false
+				}
+			} else if input != "" {
+				for i := range a.toolUses {
+					if a.toolUses[i].ID == id && a.toolUses[i].Input == "" {
+						a.toolUses[i].Input = input
+					}
+				}
+			}
+			if (su.State == "DONE" || su.State == "ERROR") && !a.toolDone[su.StepIndex] {
+				a.toolDone[su.StepIndex] = true
+				output := ""
+				if su.ToolInfo != nil {
+					output = agyToolOutput(su.ToolInfo)
+				}
+				if output == "" && su.State == "ERROR" {
+					output = "Error"
+				}
+				matchToolOutput(a.toolUses, id, name, output)
+				if !a.send(ChatEvent{Type: "tool_result", ToolUseID: id, ToolName: name, ToolOutput: output}) {
+					a.cancelled = true
+					return false, false
+				}
+			}
+		}
+	case "":
+		// Some early fatal errors are emitted as bare result objects.
+		if ev.Status != "" {
+			a.res.gotResult = true
+			a.res.status = ev.Status
+			a.res.errorMessage = ev.Error
+			if a.onResult != nil {
+				a.onResult()
+				a.onResult = nil
+			}
+			return true, true
+		}
+	case "result":
+		r := ev.Result
+		if r == nil {
+			return false, true
+		}
+		a.res.gotResult = true
+		if r.ConversationID != "" {
+			a.res.conversationID = r.ConversationID
+		}
+		// Last chance for thoughts that were not readable when their
+		// step finished (store write lagging the stream).
+		if a.thought != nil {
+			for _, idx := range a.thoughtPending {
+				if t, _ := a.thought(a.res.conversationID, idx); t != "" && !a.emitThought(t) {
+					a.cancelled = true
+					return true, false
+				}
+			}
+		}
+		a.thoughtPending = nil
+		a.res.status = r.Status
+		a.res.errorMessage = r.Error
+		for _, action := range r.DeniedActions {
+			name := action.DisplayName
+			if name == "" {
+				name = action.Action
+			}
+			a.res.deniedActions = append(a.res.deniedActions, name)
+		}
+		a.res.response = r.Response
+		if r.ConversationID != "" {
+			a.res.conversationID = r.ConversationID
+		}
+		if r.Usage != nil {
+			a.res.resultUsage = &Usage{
+				InputTokens:          r.Usage.InputTokens,
+				OutputTokens:         r.Usage.OutputTokens + r.Usage.ThinkingTokens,
+				CacheReadInputTokens: r.Usage.CacheReadTokens,
+			}
+		}
+		if a.hasStepUsage {
+			u := a.stepUsage
+			a.res.usage = &u
+			a.res.usedStepUsage = true
+		} else if a.res.resultUsage != nil {
+			u := *a.res.resultUsage
+			a.res.usage = &u
+		}
+		if a.onResult != nil {
+			a.onResult()
+			a.onResult = nil
+		}
+		return true, true
+	}
+	return false, true
+}
+
+// feedRawLine parses one trimmed non-empty line and feeds it into the accumulator.
+func (a *agyTurnAccumulator) feedRawLine(line []byte) (isResult bool, ok bool) {
+	if len(line) == 0 {
+		return false, true
+	}
+	if line[0] != '{' {
+		text := string(line)
+		if strings.HasPrefix(text, "error:") || strings.HasPrefix(text, "AGY_ERROR:") {
+			a.lastFatalLine = text
+		}
+		return false, true
+	}
+	var ev agyStreamEvent
+	if err := json.Unmarshal(line, &ev); err != nil {
+		a.logger.Debug("agy parse line", "err", err, "line", string(line))
+		return false, true
+	}
+	return a.feedEvent(ev)
+}
+
+func (a *agyTurnAccumulator) finalize(cancelled bool) *agyStreamResult {
+	res := a.res
+	res.text = a.textBuf.String()
+	res.thinking = a.thinkBuf.String()
+	res.toolUses = a.toolUses
+	if !res.gotResult && res.streamError == "" {
+		res.streamError = a.lastFatalLine
+	}
+	res.cancelled = cancelled || a.cancelled
+	res.lastResponseDone = a.lastResponseDone
+	res.errorSuperseded = res.gotResult && res.status == "ERROR" &&
+		a.lastResponseDone >= 0 && a.lastErrorStep < a.lastResponseDone
+	if !res.cancelled && res.text == "" && res.response != "" {
+		res.text = res.response
+	}
+	if res.usage == nil && a.hasStepUsage {
+		u := a.stepUsage
+		res.usage = &u
+		res.usedStepUsage = true
+	}
+	return res
 }
 
 // parseAgyStream reads agy --output-format stream-json events:
@@ -577,42 +899,9 @@ type agyStreamEvent struct {
 // step that stream-json withholds; ok=false means "not stored yet", so it
 // is retried on that step's later events (until DONE).
 func parseAgyStream(r io.Reader, logger *slog.Logger, send func(ChatEvent) bool, onResult func(), thought func(convID string, idx int) (string, bool)) *agyStreamResult {
-	res := &agyStreamResult{}
+	acc := newAgyTurnAccumulator(logger, "", send, onResult, thought)
 	scanner := newSkippingLineScanner(r)
 	loggedSkips := 0
-	var textBuf, thinkBuf strings.Builder
-	lastTextStep := -1
-	var lastFatalLine string
-	var toolUses []ToolUse
-	toolStarted := map[int]bool{}
-	toolDone := map[int]bool{}
-	thoughtDone := map[int]bool{}
-	lastResponseDone, lastErrorStep := -1, -1
-	var thoughtPending []int // agent_response steps whose thought was not readable by DONE
-	emitThought := func(t string) bool {
-		if thinkBuf.Len() > 0 {
-			t = "\n\n" + t
-		}
-		thinkBuf.WriteString(t)
-		return send(ChatEvent{Type: "thinking", Delta: t})
-	}
-	finish := func(cancelled bool) *agyStreamResult {
-		res.text = textBuf.String()
-		res.thinking = thinkBuf.String()
-		res.toolUses = toolUses
-		if !res.gotResult && res.streamError == "" {
-			res.streamError = lastFatalLine
-		}
-		res.cancelled = cancelled
-		res.lastResponseDone = lastResponseDone
-		res.errorSuperseded = res.gotResult && res.status == "ERROR" &&
-			lastResponseDone >= 0 && lastErrorStep < lastResponseDone
-		if !cancelled && res.text == "" && res.response != "" {
-			res.text = res.response
-		}
-		return res
-	}
-
 	for scanner.Scan() {
 		if n := scanner.Skipped(); n > loggedSkips {
 			logger.Warn("agy stream: dropped oversized JSONL line(s)", "dropped", n-loggedSkips)
@@ -622,171 +911,12 @@ func parseAgyStream(r io.Reader, logger *slog.Logger, send func(ChatEvent) bool,
 		if len(line) == 0 {
 			continue
 		}
-		if line[0] != '{' {
-			text := string(line)
-			if strings.HasPrefix(text, "error:") || strings.HasPrefix(text, "AGY_ERROR:") {
-				lastFatalLine = text
-			}
-			continue
-		}
-		var ev agyStreamEvent
-		if err := json.Unmarshal(line, &ev); err != nil {
-			logger.Debug("agy parse line", "err", err, "line", string(line))
-			continue
-		}
-		switch ev.Event {
-		case "init":
-			if ev.ConversationID != "" {
-				res.conversationID = ev.ConversationID
-			}
-		case "step_update":
-			su := ev.StepUpdate
-			if su == nil {
-				continue
-			}
-			if su.ConversationID != "" && res.conversationID == "" {
-				res.conversationID = su.ConversationID
-			}
-			if su.ThinkingDelta != "" {
-				thinkBuf.WriteString(su.ThinkingDelta)
-				if !send(ChatEvent{Type: "thinking", Delta: su.ThinkingDelta}) {
-					return finish(true)
-				}
-			}
-			switch su.StepType {
-			case "error_message":
-				lastErrorStep = max(lastErrorStep, su.StepIndex)
-			case "agent_response":
-				if su.State == "DONE" {
-					lastResponseDone = max(lastResponseDone, su.StepIndex)
-				}
-				if thought != nil && !thoughtDone[su.StepIndex] && su.ThinkingDelta == "" {
-					convID := su.ConversationID
-					if convID == "" {
-						convID = res.conversationID
-					}
-					t, ok := thought(convID, su.StepIndex)
-					if (ok && t != "") || su.State == "DONE" {
-						thoughtDone[su.StepIndex] = true
-						if !ok && su.State == "DONE" {
-							thoughtPending = append(thoughtPending, su.StepIndex)
-						}
-					}
-					if t != "" && !emitThought(t) {
-						return finish(true)
-					}
-				}
-				if su.TextDelta != "" {
-					delta := su.TextDelta
-					if lastTextStep != su.StepIndex && textBuf.Len() > 0 {
-						current := textBuf.String()
-						if !strings.HasSuffix(current, "\n\n") {
-							if strings.HasSuffix(current, "\n") {
-								delta = "\n" + delta
-							} else {
-								delta = "\n\n" + delta
-							}
-						}
-					}
-					lastTextStep = su.StepIndex
-					textBuf.WriteString(delta)
-					if !send(ChatEvent{Type: "text", Delta: delta}) {
-						return finish(true)
-					}
-				}
-			case "tool":
-				id := "agy-step-" + strconv.Itoa(su.StepIndex)
-				name := su.ToolName
-				var input string
-				if su.ToolInfo != nil {
-					if name == "" {
-						name = su.ToolInfo.Name
-					}
-					input = agyRawJSON(su.ToolInfo.Parameters)
-				}
-				if !toolStarted[su.StepIndex] {
-					toolStarted[su.StepIndex] = true
-					toolUses = append(toolUses, ToolUse{ID: id, Name: name, Input: input})
-					if !send(ChatEvent{Type: "tool_use", ToolUseID: id, ToolName: name, ToolInput: input}) {
-						return finish(true)
-					}
-				} else if input != "" {
-					for i := range toolUses {
-						if toolUses[i].ID == id && toolUses[i].Input == "" {
-							toolUses[i].Input = input
-						}
-					}
-				}
-				if (su.State == "DONE" || su.State == "ERROR") && !toolDone[su.StepIndex] {
-					toolDone[su.StepIndex] = true
-					output := ""
-					if su.ToolInfo != nil {
-						output = agyToolOutput(su.ToolInfo)
-					}
-					if output == "" && su.State == "ERROR" {
-						output = "Error"
-					}
-					matchToolOutput(toolUses, id, name, output)
-					if !send(ChatEvent{Type: "tool_result", ToolUseID: id, ToolName: name, ToolOutput: output}) {
-						return finish(true)
-					}
-				}
-			}
-		case "":
-			// Some early fatal errors are emitted as bare result objects.
-			if ev.Status != "" {
-				res.gotResult = true
-				res.status = ev.Status
-				res.errorMessage = ev.Error
-				if onResult != nil {
-					onResult()
-					onResult = nil
-				}
-			}
-		case "result":
-			r := ev.Result
-			if r == nil {
-				continue
-			}
-			res.gotResult = true
-			if r.ConversationID != "" {
-				res.conversationID = r.ConversationID
-			}
-			// Last chance for thoughts that were not readable when their
-			// step finished (store write lagging the stream).
-			for _, idx := range thoughtPending {
-				if t, _ := thought(res.conversationID, idx); t != "" && !emitThought(t) {
-					return finish(true)
-				}
-			}
-			thoughtPending = nil
-			res.status = r.Status
-			res.errorMessage = r.Error
-			for _, action := range r.DeniedActions {
-				name := action.DisplayName
-				if name == "" {
-					name = action.Action
-				}
-				res.deniedActions = append(res.deniedActions, name)
-			}
-			res.response = r.Response
-			if r.ConversationID != "" {
-				res.conversationID = r.ConversationID
-			}
-			if r.Usage != nil {
-				res.usage = &Usage{
-					InputTokens:          r.Usage.InputTokens,
-					OutputTokens:         r.Usage.OutputTokens + r.Usage.ThinkingTokens,
-					CacheReadInputTokens: r.Usage.CacheReadTokens,
-				}
-			}
-			if onResult != nil {
-				onResult()
-				onResult = nil
-			}
+		_, ok := acc.feedRawLine(line)
+		if !ok {
+			return acc.finalize(true)
 		}
 	}
-	return finish(false)
+	return acc.finalize(false)
 }
 
 // agyRawJSON renders a JSON value for display: strings unquoted, null as "".

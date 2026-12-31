@@ -122,7 +122,7 @@ func TestExternalPostHopAndFanout(t *testing.T) {
 		t.Fatalf("self echo: %+v", ev2[len(ev):])
 	}
 	gdm.notifyMu.Lock()
-	gdm.triggerHop["ag_alice"] = triggerHopEntry{hop: m1.Hop}
+	gdm.triggerHop[triggerHopKey(g.ID, "ag_alice")] = triggerHopEntry{hop: m1.Hop}
 	gdm.notifyMu.Unlock()
 	a1, err := gdm.PostMessage(context.Background(), g.ID, "ag_alice", "reply", m1.ID, false)
 	if err != nil {
@@ -143,7 +143,7 @@ func TestExternalPostHopAndFanout(t *testing.T) {
 	// A subsequent internal message at hop >= maxHops suppresses external fan-out too.
 	beforeEv := len(fb.got("xa_hermes"))
 	gdm.notifyMu.Lock()
-	gdm.triggerHop["ag_alice"] = triggerHopEntry{hop: m2.Hop}
+	gdm.triggerHop[triggerHopKey(g.ID, "ag_alice")] = triggerHopEntry{hop: m2.Hop}
 	gdm.notifyMu.Unlock()
 	a2, err := gdm.PostMessage(context.Background(), g.ID, "ag_alice", "after cap", m2.ID, false)
 	if err != nil {

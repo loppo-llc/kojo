@@ -223,3 +223,49 @@ describe("GroupDMChat mention highlight", () => {
     expect(screen.getByText("just chatting").closest(".border-copper\\/60")).toBeNull();
   });
 });
+
+describe("GroupDMChat active replying indicator", () => {
+  it("shows replying agents when activeAgents is non-empty", async () => {
+    mocks.groupMessages.mockResolvedValue({
+      messages: [
+        {
+          id: "m1",
+          agentId: "user",
+          agentName: "User",
+          content: "hello everyone",
+          timestamp: "2026-06-15T00:00:01Z",
+        },
+      ],
+      hasMore: false,
+      activeAgents: [
+        { agentId: "ag_alice", agentName: "Alice" },
+        { agentId: "ag_bob", agentName: "Bob" },
+      ],
+    });
+    renderGroup();
+
+    expect(await screen.findByText("hello everyone")).toBeInTheDocument();
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(/Alice, Bob/);
+  });
+
+  it("hides replying indicator when activeAgents is empty", async () => {
+    mocks.groupMessages.mockResolvedValue({
+      messages: [
+        {
+          id: "m1",
+          agentId: "ag_alice",
+          agentName: "Alice",
+          content: "all done",
+          timestamp: "2026-06-15T00:00:01Z",
+        },
+      ],
+      hasMore: false,
+      activeAgents: [],
+    });
+    renderGroup();
+
+    expect(await screen.findByText("all done")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});

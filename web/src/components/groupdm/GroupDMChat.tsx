@@ -11,6 +11,7 @@ import {
   MAX_MAX_HOPS,
   setLastRead,
   clearLastRead,
+  type GroupActiveAgent,
   type GroupMessage,
 } from "../../lib/groupdmApi";
 import { useEnterSends } from "../../lib/preferences";
@@ -47,6 +48,7 @@ export function GroupDMChat() {
 
   const [group, setGroup] = useState<GroupDMInfo | null>(null);
   const [messages, setMessages] = useDistinctState<GroupMessage[]>([]);
+  const [activeAgents, setActiveAgents] = useState<GroupActiveAgent[]>([]);
   const [hasMore, setHasMore] = useDistinctState<boolean>(false);
 
   const { scrollContainerRef, suppressAutoScrollRef, scrollRestoreRef } =
@@ -95,6 +97,7 @@ export function GroupDMChat() {
   const { textareaRef, resize: handleTextareaInput } = useAutoGrowTextarea(input);
   const [enterSends] = useEnterSends();
   const pollGenerationRef = useRef(0);
+  const quickRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     pendingFiles,
@@ -136,8 +139,13 @@ export function GroupDMChat() {
 
   useEffect(() => {
     pollGenerationRef.current += 1;
+    if (quickRefreshTimerRef.current) {
+      clearTimeout(quickRefreshTimerRef.current);
+      quickRefreshTimerRef.current = null;
+    }
     setGroup(null);
     setMessages([]);
+    setActiveAgents([]);
     setHasMore(false);
     setNotFound(false);
     setEditingName(false);
@@ -149,6 +157,12 @@ export function GroupDMChat() {
     setClearError("");
     setPendingFiles([]);
     setUploadError(null);
+    return () => {
+      if (quickRefreshTimerRef.current) {
+        clearTimeout(quickRefreshTimerRef.current);
+        quickRefreshTimerRef.current = null;
+      }
+    };
   }, [id, setPendingFiles, setUploadError]);
 
   useEffect(() => {
@@ -196,6 +210,7 @@ export function GroupDMChat() {
               })
               .catch(() => {});
           }
+          setActiveAgents(r.activeAgents ?? []);
           setMessages((prev) => {
             if (!r.hasMore) return reuseUnchangedMessages(prev, r.messages);
             const prevIndex = new Map(prev.map((m, i) => [m.id, i]));
@@ -247,6 +262,23 @@ export function GroupDMChat() {
         if (prev.some((m) => m.id === sent.id)) return prev;
         return [...prev, sent];
       });
+      // Kick a short follow-up poll so per-room replying indicators appear
+      // promptly instead of waiting up to the 3s polling interval.
+      const generation = pollGenerationRef.current;
+      if (quickRefreshTimerRef.current) {
+        clearTimeout(quickRefreshTimerRef.current);
+      }
+      quickRefreshTimerRef.current = setTimeout(() => {
+        quickRefreshTimerRef.current = null;
+        if (generation !== pollGenerationRef.current) return;
+        groupdmApi
+          .messages(id, PAGE_SIZE)
+          .then((r) => {
+            if (generation !== pollGenerationRef.current) return;
+            setActiveAgents(r.activeAgents ?? []);
+          })
+          .catch(() => {});
+      }, 400);
     } catch (e) {
       setSendError(e instanceof Error ? e.message : t("gdm.sendFailed"));
     } finally {
@@ -593,6 +625,28 @@ export function GroupDMChat() {
           {messages.map((msg) => (
             <GroupMessageRow key={msg.id} msg={msg} color={agentColors.get(msg.agentId)} />
           ))}
+
+          {activeAgents.length > 0 && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 pt-1 text-xs text-ink-dim"
+            >
+              <div className="flex shrink-0 -space-x-1.5">
+                {activeAgents.slice(0, 3).map((a) => (
+                  <AgentAvatar key={a.agentId} agentId={a.agentId} name={a.agentName} size="xs" />
+                ))}
+              </div>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-copper" />
+                <span>
+                  {t("gdm.agentsReplying", {
+                    names: activeAgents.map((a) => a.agentName).join(", "),
+                  })}
+                </span>
+              </span>
+            </div>
+          )}
         </div>
       </div>
 

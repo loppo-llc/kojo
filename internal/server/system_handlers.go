@@ -413,9 +413,10 @@ func (s *Server) startRestartDrain(wakeID, wakeSessionKey string) {
 				}
 				return
 			}
-			// Chats are idle: close any persistent claude processes so the
-			// restart doesn't strand a live CLI holding the session file.
+			// Chats are idle: close any persistent CLI processes so the
+			// restart doesn't strand a live CLI holding session files.
 			s.agents.CloseAllClaudeSessions()
+			s.agents.CloseAllAgySessions()
 		}
 		// Arm the wake marker BEFORE the trigger: the trigger cancels
 		// the signal ctx and main's shutdown (store close, exec) starts

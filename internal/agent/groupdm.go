@@ -12,6 +12,26 @@ import (
 	"github.com/loppo-llc/kojo/internal/store"
 )
 
+// GroupDMSessionKey returns the backend session key used for an agent's
+// isolated Group DM notification session for groupID.
+//
+// Format: "<agentID>:groupdm:<groupID>". Including agentID guarantees each
+// member of a multi-agent room gets a globally unique key (e.g. in
+// Manager.oneShotSteers) and avoids colliding with migrated WebUI thread keys
+// ("groupdm:<oldGroupID>").
+func GroupDMSessionKey(agentID, groupID string) string {
+	return agentID + ":groupdm:" + groupID
+}
+
+// ParseGroupDMSessionKey parses a key returned by GroupDMSessionKey.
+func ParseGroupDMSessionKey(sessionKey string) (agentID, groupID string, ok bool) {
+	a, g, found := strings.Cut(sessionKey, ":groupdm:")
+	if !found || a == "" || g == "" {
+		return "", "", false
+	}
+	return a, g, true
+}
+
 // jsonMarshalAttachments encodes attachments as a json.RawMessage suitable
 // for store.GroupDMMessageRecord.Attachments. Callers guard against empty
 // input, so an empty slice marshals to a JSON "[]" here.
@@ -140,6 +160,13 @@ type GroupMember struct {
 	// DigestWindow is the digest-batching window in seconds. Only meaningful
 	// when NotifyMode == NotifyDigest. 0 means "use defaultDigestWindow".
 	DigestWindow int `json:"digestWindow,omitempty"`
+}
+
+// GroupActiveAgent identifies a member currently processing a notification
+// turn in this room's isolated per-room session.
+type GroupActiveAgent struct {
+	AgentID   string `json:"agentId"`
+	AgentName string `json:"agentName"`
 }
 
 // GroupMessage is a single message in a group DM transcript.
