@@ -1472,6 +1472,9 @@ func validateUpdateConfigPure(cfg *AgentUpdateConfig) (nextCronMessage string, c
 	if cfg.BackgroundMaxMinutes != nil && !ValidBackgroundMax(*cfg.BackgroundMaxMinutes) {
 		return "", false, fmt.Errorf("unsupported backgroundMax: %d minutes", *cfg.BackgroundMaxMinutes)
 	}
+	if cfg.ThreadIdleMinutes != nil && !ValidThreadIdle(*cfg.ThreadIdleMinutes) {
+		return "", false, fmt.Errorf("unsupported threadIdle: %d minutes", *cfg.ThreadIdleMinutes)
+	}
 	// Empty CronExpr is a valid value (= disable scheduling); only non-empty
 	// values are run through the parser.
 	if cfg.CronExpr != nil && *cfg.CronExpr != "" {
@@ -1538,13 +1541,29 @@ func validateUpdateConfigPure(cfg *AgentUpdateConfig) (nextCronMessage string, c
 // caller with a half-applied PATCH whose visible state diverges
 // from the response code.
 func (m *Manager) Update(id string, cfg AgentUpdateConfig) (updated *Agent, retErr error) {
-	if cfg.BackgroundMaxMinutes != nil {
-		// Live keyed sessions capture the cap at each solicited turn start;
-		// push the new value so a notification turn re-arms with it too.
+	if cfg.BackgroundMaxMinutes != nil || cfg.ThreadIdleMinutes != nil {
+		// Live keyed sessions capture per-agent timeouts at turn start; push
+		// updates immediately so running timers reschedule without waiting for
+		// another turn.
+		updateBgMax := cfg.BackgroundMaxMinutes != nil
+		updateThreadIdle := cfg.ThreadIdleMinutes != nil
 		defer func() {
 			if retErr == nil && updated != nil {
 				if cb := m.claudeBackend(); cb != nil {
-					cb.setKeyedLingerMax(updated)
+					if updateBgMax {
+						cb.setKeyedLingerMax(updated)
+					}
+					if updateThreadIdle {
+						cb.setKeyedIdleTimeout(updated)
+					}
+				}
+				if updateThreadIdle {
+					if ab, ok := m.backends[ToolGeminiAgy].(*AgyBackend); ok {
+						ab.setKeyedIdleTimeout(updated)
+					}
+					if pb, ok := m.backends[ToolPi].(*PiBackend); ok {
+						pb.setKeyedIdleTimeout(updated)
+					}
 				}
 			}
 		}()
@@ -1844,6 +1863,9 @@ func (m *Manager) Update(id string, cfg AgentUpdateConfig) (updated *Agent, retE
 	}
 	if cfg.BackgroundMaxMinutes != nil {
 		a.BackgroundMaxMinutes = *cfg.BackgroundMaxMinutes
+	}
+	if cfg.ThreadIdleMinutes != nil {
+		a.ThreadIdleMinutes = *cfg.ThreadIdleMinutes
 	}
 	if cfg.SilentStart != nil {
 		a.SilentStart = *cfg.SilentStart
@@ -2853,8 +2875,14 @@ func (m *Manager) chatOneShot(ctx context.Context, agentID string, userMessage s
 		case ToolGrok:
 			resetErr = deleteGrokThreadRefStrict(agentID, sessionKey)
 		case ToolPi:
+			if pb, ok := prep.backend.(*PiBackend); ok {
+				pb.CloseKeyedSessionSync(agentID, sessionKey)
+			}
 			resetErr = deletePiThreadRefStrict(agentID, sessionKey)
 		case ToolGeminiAgy:
+			if ab, ok := prep.backend.(*AgyBackend); ok {
+				ab.CloseKeyedSessionSync(agentID, sessionKey)
+			}
 			resetErr = deleteAgyThreadRefStrict(agentID, sessionKey)
 		}
 		if resetErr != nil {

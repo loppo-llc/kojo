@@ -410,9 +410,7 @@ func (m *ThreadManager) Delete(id string) error {
 
 	m.cancelThreadTurn(id)
 	if m.agentMgr != nil {
-		if cb := m.agentMgr.claudeBackend(); cb != nil {
-			cb.CloseKeyedSessionSync(agentID, sessionKey, keyedThreadDeletedReason)
-		}
+		m.agentMgr.closeKeyedSessionSync(agentID, sessionKey, keyedThreadDeletedReason)
 		m.agentMgr.dropKeyedNotesAfterExitNotices(agentID, sessionKey)
 	}
 	removeClaudeSession(agentID, sessionKey)

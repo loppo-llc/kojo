@@ -82,9 +82,11 @@ func newKeyedTestBackend() *ClaudeBackend {
 
 func setKeyedTimers(t *testing.T, grace, max, closeGrace time.Duration) {
 	t.Helper()
-	og, om, oc := keyedLingerGrace, keyedLingerMax, keyedCloseGrace
-	keyedLingerGrace, keyedLingerMax, keyedCloseGrace = grace, max, closeGrace
-	t.Cleanup(func() { keyedLingerGrace, keyedLingerMax, keyedCloseGrace = og, om, oc })
+	og, om, oc, oi := keyedLingerGrace, keyedLingerMax, keyedCloseGrace, defaultThreadIdleTimeout
+	keyedLingerGrace, keyedLingerMax, keyedCloseGrace, defaultThreadIdleTimeout = grace, max, closeGrace, 0
+	t.Cleanup(func() {
+		keyedLingerGrace, keyedLingerMax, keyedCloseGrace, defaultThreadIdleTimeout = og, om, oc, oi
+	})
 }
 
 func waitKilled(t *testing.T, k *keyedTestSession, within time.Duration) {

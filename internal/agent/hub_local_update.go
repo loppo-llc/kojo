@@ -99,6 +99,7 @@ func (cfg *AgentUpdateConfig) HubLocalOnly() bool {
 		cfg.TimeoutMinutes == nil &&
 		cfg.ResumeIdleMinutes == nil &&
 		cfg.BackgroundMaxMinutes == nil &&
+		cfg.ThreadIdleMinutes == nil &&
 		cfg.CustomBaseURL == nil &&
 		cfg.ThinkingMode == nil &&
 		cfg.ResponseLanguage == nil &&

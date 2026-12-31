@@ -178,6 +178,7 @@ export function AgentSettings() {
   const [timeoutMinutes, setTimeoutMinutes] = useState(-1);
   const [resumeIdleMinutes, setResumeIdleMinutes] = useState(0);
   const [backgroundMaxMinutes, setBackgroundMaxMinutes] = useState(0);
+  const [threadIdleMinutes, setThreadIdleMinutes] = useState(0);
   const [silentStart, setSilentStart] = useState("");
   const [silentEnd, setSilentEnd] = useState("");
   const [notifyDuringSilent, setNotifyDuringSilent] = useState(false);
@@ -405,6 +406,7 @@ export function AgentSettings() {
     setTimeoutMinutes(a.timeoutMinutes || 10);
     setResumeIdleMinutes(a.resumeIdleMinutes ?? 0);
     setBackgroundMaxMinutes(a.backgroundMaxMinutes ?? 0);
+    setThreadIdleMinutes(a.threadIdleMinutes ?? 0);
     setSilentStart(a.silentStart ?? "");
     setSilentEnd(a.silentEnd ?? "");
     setNotifyDuringSilent(a.notifyDuringSilent ?? true);
@@ -768,6 +770,7 @@ export function AgentSettings() {
           timeoutMinutes,
           resumeIdleMinutes,
           backgroundMaxMinutes,
+          threadIdleMinutes,
           silentStart,
           silentEnd,
           notifyDuringSilent,
@@ -1354,6 +1357,7 @@ export function AgentSettings() {
       timeoutMinutes !== (agent.timeoutMinutes || 10) ||
       resumeIdleMinutes !== (agent.resumeIdleMinutes ?? 0) ||
       backgroundMaxMinutes !== (agent.backgroundMaxMinutes ?? 0) ||
+      threadIdleMinutes !== (agent.threadIdleMinutes ?? 0) ||
       silentStart !== (agent.silentStart ?? "") ||
       silentEnd !== (agent.silentEnd ?? "") ||
       notifyDuringSilent !== (agent.notifyDuringSilent ?? true) ||
@@ -1994,6 +1998,8 @@ export function AgentSettings() {
             onResumeIdleChange={setResumeIdleMinutes}
             backgroundMaxMinutes={backgroundMaxMinutes}
             onBackgroundMaxChange={setBackgroundMaxMinutes}
+            threadIdleMinutes={threadIdleMinutes}
+            onThreadIdleChange={setThreadIdleMinutes}
             tool={tool}
             silentStart={silentStart}
             silentEnd={silentEnd}

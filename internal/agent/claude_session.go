@@ -114,8 +114,9 @@ type claudeSession struct {
 	// process survives a turn's result only while background tasks are
 	// pending (see claude_keyed_session.go). sessionKey is fixed for the
 	// process lifetime.
-	keyed      bool
-	sessionKey string
+	keyed         bool
+	sessionKey    string
+	keyedConfigFP string
 
 	// Keyed-session linger state (guarded by mu).
 	pendingTasks int         // latest background_tasks_changed count (REPLACE semantics)
@@ -492,6 +493,7 @@ func (b *ClaudeBackend) spawnSession(agentID, dir, fp string, args []string, key
 		s.keyed = true
 		s.sessionKey = keyed.sessionKey
 		s.poolKey = keyedPoolKey(agentID, keyed.sessionKey)
+		s.keyedConfigFP = fingerprintKeyedArgs(args)
 	}
 	s.qstate = newClaudeQuestionState(s.stdinW)
 	s.qstate.onWriteFailure = func() { _ = cmd.Process.Kill() }
@@ -584,6 +586,7 @@ func (s *claudeSession) startTurn(ctx context.Context, agent *Agent, userMessage
 		s.reapTimer.Stop()
 		s.reapTimer = nil
 	}
+	s.stopGraceLocked()
 	sink := make(chan ChatEvent, 64)
 	done := make(chan struct{})
 	s.state = sessInTurn
@@ -1325,6 +1328,7 @@ func (s *claudeSession) onEOF() {
 		s.reapTimer.Stop()
 		s.reapTimer = nil
 	}
+	s.stopGraceLocked()
 	abandoned := 0
 	closeReason := s.closeReason
 	procAborted := s.procAborted
@@ -1482,6 +1486,7 @@ func (s *claudeSession) close() {
 		s.reapTimer.Stop()
 		s.reapTimer = nil
 	}
+	s.stopGraceLocked()
 	grace := 2 * time.Second
 	if s.keyed {
 		s.setClosingLocked()

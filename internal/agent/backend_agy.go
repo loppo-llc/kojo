@@ -51,6 +51,7 @@ type AgyBackend struct {
 	sessMu           sync.Mutex
 	sessions         map[string]*agyPersistentSession
 	onBackgroundTurn BackgroundTurnFunc
+	threadIdle       keyedIdleStore
 }
 
 func NewAgyBackend(logger *slog.Logger) *AgyBackend {
@@ -175,10 +176,10 @@ func agyUserMessageLine(text string) ([]byte, error) {
 }
 
 func (b *AgyBackend) Chat(ctx context.Context, agent *Agent, userMessage string, systemPrompt string, opts ChatOptions) (<-chan ChatEvent, error) {
-	// Persistent-session fast path: the agent's main chat (non-OneShot,
-	// empty SessionKey) reuses one live agy process across turns by default.
-	// OneShot and keyed thread turns keep the per-turn spawn model below.
-	if persistentSessionsEnabled() && !b.ephemeral && !opts.OneShot && opts.SessionKey == "" {
+	// Persistent-session fast path: main chat (empty SessionKey) and keyed
+	// thread turns (when ThreadIdleTimeout > 0) reuse a live agy process across
+	// turns. OneShot and disabled-idle keyed turns use the per-turn path below.
+	if persistentSessionsEnabled() && !b.ephemeral && !opts.OneShot && (opts.SessionKey == "" || agent.ThreadIdleTimeout() > 0) {
 		return b.chatViaSession(ctx, agent, userMessage, systemPrompt, opts)
 	}
 	return b.chatPerTurn(ctx, agent, userMessage, systemPrompt, opts)

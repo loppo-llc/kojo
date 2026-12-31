@@ -1419,6 +1419,16 @@ const messages = {
     en: "How long a thread keeps waiting for run_in_background tasks after its latest turn ends. Tasks still running past this are stopped. Max 1 day. Leave blank for the default (2 hours).",
   },
   "sched.backgroundMaxDefault": { ja: "2時間", en: "2 hours" },
+  "sched.threadIdle": { ja: "スレッドプロセス維持", en: "Thread Process Keep-Alive" },
+  "sched.threadIdleHelp": {
+    ja: "スレッドやグループ DM のターン終了後、次の発言に備えて CLI プロセスをどれだけ維持するか。空欄で既定 (10分)、オフでターンごとに終了。最大1日。",
+    en: "How long a thread or group DM keeps its CLI process warm after a turn for fast follow-ups. Leave blank for the default (10 min), or turn off to close after every turn. Max 1 day.",
+  },
+  "sched.threadIdleDefault": { ja: "10分", en: "10 min" },
+  "sched.threadIdleDisabled": {
+    ja: "オフ（ターンごとにプロセスを終了）",
+    en: "Off (close process after each turn)",
+  },
   "sched.silentHours": { ja: "静音時間", en: "Silent Hours" },
   "sched.from": { ja: "開始", en: "From" },
   "sched.to": { ja: "終了", en: "To" },

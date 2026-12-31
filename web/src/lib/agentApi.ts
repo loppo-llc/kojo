@@ -36,6 +36,10 @@ export const MAX_SCHEDULE_MINUTES = 7 * 24 * 60;
 // backend maxBackgroundMaxMinutes.
 export const MAX_BACKGROUND_MAX_MINUTES = 24 * 60;
 
+// MAX_THREAD_IDLE_MINUTES caps threadIdleMinutes at one day. Mirrors backend
+// maxThreadIdleMinutes.
+export const MAX_THREAD_IDLE_MINUTES = 24 * 60;
+
 // DEFAULT_TIMEOUT_MINUTES mirrors the backend's cronTimeout — what the
 // legacy timeoutMinutes=0 sentinel resolves to at runtime. The editor
 // renders 0 as this value. (The resume-window default lives only in the
@@ -121,6 +125,7 @@ export interface AgentInfo {
   timeoutMinutes: number;
   resumeIdleMinutes?: number;
   backgroundMaxMinutes?: number;
+  threadIdleMinutes?: number;
   silentStart?: string;
   silentEnd?: string;
   notifyDuringSilent?: boolean;
@@ -376,6 +381,7 @@ export interface AgentConfig {
   timeoutMinutes?: number;
   resumeIdleMinutes?: number;
   backgroundMaxMinutes?: number;
+  threadIdleMinutes?: number;
   silentStart?: string;
   silentEnd?: string;
   notifyDuringSilent?: boolean;

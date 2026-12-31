@@ -4,6 +4,7 @@ import {
   INTERVAL_HOUR_OPTIONS,
   INTERVAL_DAY_OPTIONS,
   MAX_BACKGROUND_MAX_MINUTES,
+  MAX_THREAD_IDLE_MINUTES,
   MAX_SCHEDULE_MINUTES,
   DEFAULT_TIMEOUT_MINUTES,
 } from "../../lib/agentApi";
@@ -23,6 +24,7 @@ import { Select } from "../ui/Select";
 import { Textarea } from "../ui/Textarea";
 import { Toggle } from "../ui/Toggle";
 import { t as i18nT, useT, type MessageKey } from "../../lib/i18n";
+import { supportsThreadIdle } from "./agentSettingsPayload";
 
 /**
  * Free-form "N minutes" input shared by the timeout and resume-window
@@ -89,6 +91,11 @@ interface Props {
   // after its latest turn. 0 = server default (2h).
   backgroundMaxMinutes?: number;
   onBackgroundMaxChange?: (v: number) => void;
+  // Persistent-process backends (claude / gemini-agy / pi): how long an idle
+  // thread/keyed CLI process stays warm between turns. 0 = default (10m),
+  // -1 = disabled (close after each turn).
+  threadIdleMinutes?: number;
+  onThreadIdleChange?: (v: number) => void;
   tool?: string;
   silentStart: string;
   silentEnd: string;
@@ -240,6 +247,8 @@ export function ScheduleEditor({
   onResumeIdleChange,
   backgroundMaxMinutes,
   onBackgroundMaxChange,
+  threadIdleMinutes,
+  onThreadIdleChange,
   tool,
   silentStart,
   silentEnd,
@@ -258,6 +267,16 @@ export function ScheduleEditor({
     onResumeIdleChange !== undefined && (tool === undefined || tool === "claude");
   const showBackgroundMax =
     onBackgroundMaxChange !== undefined && (tool === undefined || tool === "claude");
+  const showThreadIdle =
+    onThreadIdleChange !== undefined && (tool === undefined || supportsThreadIdle(tool));
+  const [lastEnabledThreadIdle, setLastEnabledThreadIdle] = useState(
+    threadIdleMinutes !== undefined && threadIdleMinutes >= 0 ? threadIdleMinutes : 0,
+  );
+  useEffect(() => {
+    if (threadIdleMinutes !== undefined && threadIdleMinutes >= 0) {
+      setLastEnabledThreadIdle(threadIdleMinutes);
+    }
+  }, [threadIdleMinutes]);
 
   // Live-tick the relative "in 12m" / "2h ago" label. Skip while dirty —
   // the value is hidden behind a "save to update" notice in that case.
@@ -417,6 +436,40 @@ export function ScheduleEditor({
             ariaLabel={t("sched.backgroundMax")}
             max={MAX_BACKGROUND_MAX_MINUTES}
           />
+        </Field>
+      )}
+
+      {/* Thread process keep-alive (claude / gemini-agy / pi) — toggle off = -1
+          (close after each turn), empty = server default (0 sentinel, 10 min). */}
+      {showThreadIdle && (
+        <Field label={t("sched.threadIdle")} help={t("sched.threadIdleHelp")}>
+          <div className="flex flex-wrap items-center gap-3">
+            <Toggle
+              checked={(threadIdleMinutes ?? 0) >= 0}
+              onChange={(on) => {
+                if (on) {
+                  onThreadIdleChange?.(lastEnabledThreadIdle >= 0 ? lastEnabledThreadIdle : 0);
+                } else {
+                  onThreadIdleChange?.(-1);
+                }
+              }}
+              aria-label={t("sched.threadIdle")}
+            />
+            {(threadIdleMinutes ?? 0) >= 0 ? (
+              <MinutesField
+                value={threadIdleMinutes ?? 0}
+                emptyValue={0}
+                emptyLabel={t("sched.threadIdleDefault")}
+                onChange={(v) => onThreadIdleChange?.(v)}
+                ariaLabel={t("sched.threadIdle")}
+                max={MAX_THREAD_IDLE_MINUTES}
+              />
+            ) : (
+              <span className="text-[12px] text-ink-faint">
+                {t("sched.threadIdleDisabled")}
+              </span>
+            )}
+          </div>
         </Field>
       )}
 

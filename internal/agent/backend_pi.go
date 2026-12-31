@@ -262,8 +262,9 @@ type PiBackend struct {
 	// exercise the per-turn spawn path explicitly).
 	ephemeral bool
 
-	sessMu   sync.Mutex
-	sessions map[string]*piPersistentSession
+	sessMu     sync.Mutex
+	sessions   map[string]*piPersistentSession
+	threadIdle keyedIdleStore
 }
 
 func NewPiBackend(logger *slog.Logger, creds *CredentialStore) *PiBackend {
@@ -762,11 +763,12 @@ func piNewTurnAgentDir(home string) (string, error) {
 	return d, nil
 }
 
-// Chat sends a message using the Pi backend. Main-chat turns reuse a
-// persistent live `pi --mode rpc` process (see pi_persistent.go); OneShot and
-// keyed thread turns use the per-turn RPC path below.
+// Chat sends a message using the Pi backend. Main-chat turns and keyed thread
+// turns (when ThreadIdleTimeout > 0) reuse a persistent live `pi --mode rpc`
+// process (see pi_persistent.go); OneShot and disabled-idle keyed turns use
+// the per-turn RPC path below.
 func (b *PiBackend) Chat(ctx context.Context, agent *Agent, userMessage string, systemPrompt string, opts ChatOptions) (<-chan ChatEvent, error) {
-	if persistentSessionsEnabled() && !b.ephemeral && !opts.OneShot && opts.SessionKey == "" {
+	if persistentSessionsEnabled() && !b.ephemeral && !opts.OneShot && (opts.SessionKey == "" || agent.ThreadIdleTimeout() > 0) {
 		return b.chatViaSession(ctx, agent, userMessage, systemPrompt, opts)
 	}
 	return b.chatPerTurn(ctx, agent, userMessage, systemPrompt, opts)

@@ -355,6 +355,27 @@ func ValidBackgroundMax(minutes int) bool {
 	return minutes >= 0 && minutes <= maxBackgroundMaxMinutes
 }
 
+// maxThreadIdleMinutes caps threadIdleMinutes at one day (mirrors
+// maxBackgroundMaxMinutes).
+const maxThreadIdleMinutes = 24 * 60
+
+// defaultThreadIdleTimeout is how long an idle thread/keyed persistent process
+// stays alive between turns when Agent.ThreadIdleMinutes is 0 (unset). Var for
+// tests.
+var defaultThreadIdleTimeout = 10 * time.Minute
+
+// maxIdleKeyedSessionsPerAgent caps how many idle (no pending background tasks)
+// keyed thread processes one agent may keep warm simultaneously. Active turns
+// and sessions lingering for background tasks are never evicted by this cap.
+var maxIdleKeyedSessionsPerAgent = 16
+
+// ValidThreadIdle reports whether minutes is an acceptable threadIdleMinutes
+// value: -1 = disabled (close after each turn), 0 = use default (10 min at
+// runtime), or 1..maxThreadIdleMinutes minutes.
+func ValidThreadIdle(minutes int) bool {
+	return minutes == -1 || (minutes >= 0 && minutes <= maxThreadIdleMinutes)
+}
+
 // defaultResumeIdleDuration is the fallback window when ResumeIdleMinutes
 // is 0 (unset). 30 minutes: generous enough that a typical interactive
 // lull doesn't reset an over-token-threshold session (token saving beats
@@ -384,8 +405,12 @@ type Agent struct {
 	// BackgroundMaxMinutes bounds how long a thread's session may keep
 	// waiting for run_in_background tasks, measured from the end of the
 	// thread's latest turn. 0 = default (2 hours).
-	BackgroundMaxMinutes int    `json:"backgroundMaxMinutes,omitempty"`
-	SilentStart          string `json:"silentStart,omitempty"` // HH:MM — start of silent window (empty = no restriction)
+	BackgroundMaxMinutes int `json:"backgroundMaxMinutes,omitempty"`
+	// ThreadIdleMinutes controls how long an idle thread/keyed CLI process
+	// stays alive between turns for fast follow-ups. 0 = default (10 min),
+	// -1 = disabled (close after each turn), 1..1440 = explicit minutes.
+	ThreadIdleMinutes int    `json:"threadIdleMinutes,omitempty"`
+	SilentStart       string `json:"silentStart,omitempty"` // HH:MM — start of silent window (empty = no restriction)
 	SilentEnd            string `json:"silentEnd,omitempty"`   // HH:MM — end of silent window (empty = no restriction)
 	// NotifyDuringSilent controls whether the agent receives DM notifications
 	// during silent hours. Existing agents default to true (backward compat);
@@ -721,6 +746,18 @@ func (a *Agent) BackgroundLingerMax() time.Duration {
 	return time.Duration(a.BackgroundMaxMinutes) * time.Minute
 }
 
+// ThreadIdleTimeout returns how long an idle thread/keyed persistent process
+// stays alive between turns. Returns 0 when disabled (ThreadIdleMinutes == -1).
+func (a *Agent) ThreadIdleTimeout() time.Duration {
+	if a == nil || !ValidThreadIdle(a.ThreadIdleMinutes) || a.ThreadIdleMinutes == 0 {
+		return defaultThreadIdleTimeout
+	}
+	if a.ThreadIdleMinutes < 0 {
+		return 0
+	}
+	return time.Duration(a.ThreadIdleMinutes) * time.Minute
+}
+
 // MessagePreview is a short summary for agent list display.
 type MessagePreview struct {
 	Content   string `json:"content"`
@@ -785,8 +822,11 @@ type AgentConfig struct {
 	ResumeIdleMinutes *int `json:"resumeIdleMinutes"`
 	// BackgroundMaxMinutes overrides the background-task wait cap.
 	// nil/0 = default (2 hours).
-	BackgroundMaxMinutes *int    `json:"backgroundMaxMinutes"`
-	SilentStart          *string `json:"silentStart"`        // HH:MM or empty
+	BackgroundMaxMinutes *int `json:"backgroundMaxMinutes"`
+	// ThreadIdleMinutes overrides how long idle thread processes stay alive.
+	// nil/0 = default (10 min), -1 = disabled.
+	ThreadIdleMinutes *int    `json:"threadIdleMinutes"`
+	SilentStart       *string `json:"silentStart"` // HH:MM or empty
 	SilentEnd            *string `json:"silentEnd"`          // HH:MM or empty
 	NotifyDuringSilent   *bool   `json:"notifyDuringSilent"` // nil = use default (false for new)
 	CronMessage          *string `json:"cronMessage"`        // nil/empty = use default trailing instruction
@@ -824,6 +864,7 @@ type AgentUpdateConfig struct {
 	TimeoutMinutes        *int    `json:"timeoutMinutes"`
 	ResumeIdleMinutes     *int    `json:"resumeIdleMinutes"`
 	BackgroundMaxMinutes  *int    `json:"backgroundMaxMinutes"`
+	ThreadIdleMinutes     *int    `json:"threadIdleMinutes"`
 	SilentStart           *string `json:"silentStart"`
 	SilentEnd             *string `json:"silentEnd"`
 	NotifyDuringSilent    *bool   `json:"notifyDuringSilent"`
@@ -1004,6 +1045,13 @@ func newAgent(cfg AgentConfig) (*Agent, error) {
 	if !ValidBackgroundMax(bgMaxMin) {
 		return nil, fmt.Errorf("unsupported backgroundMax: %d minutes", bgMaxMin)
 	}
+	threadIdleMin := 0 // default (= 10 min at runtime)
+	if cfg.ThreadIdleMinutes != nil {
+		threadIdleMin = *cfg.ThreadIdleMinutes
+	}
+	if !ValidThreadIdle(threadIdleMin) {
+		return nil, fmt.Errorf("unsupported threadIdle: %d minutes", threadIdleMin)
+	}
 	var silentStart, silentEnd string
 	if cfg.SilentStart != nil {
 		silentStart = *cfg.SilentStart
@@ -1085,6 +1133,7 @@ func newAgent(cfg AgentConfig) (*Agent, error) {
 		TimeoutMinutes:       timeoutMin,
 		ResumeIdleMinutes:    resumeIdleMin,
 		BackgroundMaxMinutes: bgMaxMin,
+		ThreadIdleMinutes:    threadIdleMin,
 		SilentStart:          silentStart,
 		SilentEnd:            silentEnd,
 		NotifyDuringSilent:   notifyDuringSilent,

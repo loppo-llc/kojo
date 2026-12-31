@@ -17,6 +17,7 @@ export interface AgentSettingsFormState {
   timeoutMinutes: number;
   resumeIdleMinutes: number;
   backgroundMaxMinutes: number;
+  threadIdleMinutes: number;
   silentStart: string;
   silentEnd: string;
   notifyDuringSilent: boolean;
@@ -50,6 +51,11 @@ export const GEMINI_MAX_OUTPUT_TOKENS_LIMIT = PI_MAX_OUTPUT_TOKENS_LIMIT;
 /** True for the tools whose output cap the maxOutputTokens setting drives. */
 export function supportsMaxOutputTokens(tool: string): boolean {
   return tool === "pi";
+}
+
+/** True for backends that pool persistent keyed thread processes. */
+export function supportsThreadIdle(tool: string): boolean {
+  return tool === "claude" || tool === "gemini-agy" || tool === "pi";
 }
 
 /** Server default maxOutputTokens for the tool (+ optional model / customBaseURL). */
@@ -149,6 +155,7 @@ export function buildAgentSavePayload(state: AgentSettingsFormState): AgentUpdat
     timeoutMinutes: state.timeoutMinutes,
     resumeIdleMinutes: state.resumeIdleMinutes,
     backgroundMaxMinutes: state.backgroundMaxMinutes,
+    threadIdleMinutes: supportsThreadIdle(trimmed.tool) ? state.threadIdleMinutes : undefined,
     silentStart: state.silentStart,
     silentEnd: state.silentEnd,
     notifyDuringSilent: state.notifyDuringSilent,

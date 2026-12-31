@@ -27,6 +27,7 @@ function baseState(over: Partial<AgentSettingsFormState> = {}): AgentSettingsFor
     timeoutMinutes: 10,
     resumeIdleMinutes: 30,
     backgroundMaxMinutes: 0,
+    threadIdleMinutes: 0,
     silentStart: "22:00",
     silentEnd: "07:00",
     notifyDuringSilent: false,
@@ -203,6 +204,21 @@ describe("buildAgentSavePayload", () => {
       buildAgentSavePayload(baseState({ disabledInjections: ["memory_search", "persona_anchor"] }))
         .disabledInjections,
     ).toEqual(["memory_search", "persona_anchor"]);
+  });
+
+  it("emits threadIdleMinutes only for persistent-process backends", () => {
+    expect(
+      buildAgentSavePayload(baseState({ tool: "claude", threadIdleMinutes: 30 })).threadIdleMinutes,
+    ).toBe(30);
+    expect(
+      buildAgentSavePayload(baseState({ tool: "gemini-agy", threadIdleMinutes: -1 })).threadIdleMinutes,
+    ).toBe(-1);
+    expect(
+      buildAgentSavePayload(baseState({ tool: "pi", threadIdleMinutes: 0 })).threadIdleMinutes,
+    ).toBe(0);
+    expect(
+      buildAgentSavePayload(baseState({ tool: "codex", threadIdleMinutes: 30 })).threadIdleMinutes,
+    ).toBeUndefined();
   });
 });
 

@@ -90,9 +90,7 @@ func (m *ThreadManager) Rewind(threadID, msgID string) (*ThreadRewindResult, err
 	m.mu.Unlock()
 
 	if m.agentMgr != nil {
-		if cb := m.agentMgr.claudeBackend(); cb != nil {
-			cb.CloseKeyedSessionSync(agentID, sessionKey, keyedThreadRewoundReason)
-		}
+		m.agentMgr.closeKeyedSessionSync(agentID, sessionKey, keyedThreadRewoundReason)
 	}
 	m.logger.Info("thread rewound", "thread", threadID, "agent", agentID, "fromMsg", msgID, "messages", res.Removed)
 	return &ThreadRewindResult{MessagesRemoved: res.Removed}, nil

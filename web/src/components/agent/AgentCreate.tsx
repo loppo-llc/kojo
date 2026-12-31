@@ -90,6 +90,7 @@ export function AgentCreate() {
   const [timeoutMinutes, setTimeoutMinutes] = useState(-1);
   const [resumeIdleMinutes, setResumeIdleMinutes] = useState(0);
   const [backgroundMaxMinutes, setBackgroundMaxMinutes] = useState(0);
+  const [threadIdleMinutes, setThreadIdleMinutes] = useState(0);
   const [silentStart, setSilentStart] = useState("");
   const [silentEnd, setSilentEnd] = useState("");
   const [cronMessage, setCronMessage] = useState("");
@@ -448,6 +449,7 @@ export function AgentCreate() {
     timeoutMinutes,
     resumeIdleMinutes: resumeIdleMinutes || undefined,
     backgroundMaxMinutes: backgroundMaxMinutes || undefined,
+    threadIdleMinutes: threadIdleMinutes !== 0 ? threadIdleMinutes : undefined,
     silentStart: silentStart || undefined,
     silentEnd: silentEnd || undefined,
     cronMessage: cronMessage.trim() || undefined,
@@ -1026,6 +1028,8 @@ export function AgentCreate() {
             onResumeIdleChange={setResumeIdleMinutes}
             backgroundMaxMinutes={backgroundMaxMinutes}
             onBackgroundMaxChange={setBackgroundMaxMinutes}
+            threadIdleMinutes={threadIdleMinutes}
+            onThreadIdleChange={setThreadIdleMinutes}
             tool={tool}
             silentStart={silentStart}
             silentEnd={silentEnd}

@@ -83,6 +83,9 @@ func agySessionFingerprint(bin, model, effort, agentName, mcpConfig, conversatio
 type agyPersistentSession struct {
 	b           *AgyBackend
 	agentID     string
+	poolKey     string
+	sessionKey  string
+	keyed       bool
 	dir         string
 	logger      *slog.Logger
 	fingerprint string
@@ -215,14 +218,38 @@ func (s *agyPersistentSession) close() {
 	}()
 }
 
-func (s *agyPersistentSession) armReapLocked() {
+func (s *agyPersistentSession) pk() string {
+	if s.poolKey != "" {
+		return s.poolKey
+	}
+	return s.agentID
+}
+
+func (s *agyPersistentSession) effectiveIdleTimeout() time.Duration {
+	if s.keyed {
+		if s.b != nil {
+			return s.b.threadIdle.get(s.agentID)
+		}
+		return defaultThreadIdleTimeout
+	}
+	return agySessionIdleTimeout
+}
+
+func (s *agyPersistentSession) armReapLocked() bool {
+	return s.armReapWithLocked(s.effectiveIdleTimeout())
+}
+
+func (s *agyPersistentSession) armReapWithLocked(timeout time.Duration) bool {
 	if s.reapTimer != nil {
 		s.reapTimer.Stop()
 		s.reapTimer = nil
 	}
-	s.reapTimer = time.AfterFunc(agySessionIdleTimeout, func() {
+	if timeout <= 0 {
+		return false
+	}
+	s.reapTimer = time.AfterFunc(timeout, func() {
 		s.mu.Lock()
-		if s.state != sessIdle {
+		if s.state != sessIdle || s.closing {
 			s.mu.Unlock()
 			return
 		}
@@ -230,14 +257,15 @@ func (s *agyPersistentSession) armReapLocked() {
 		s.reapTimer = nil
 		s.mu.Unlock()
 
-		s.logger.Info("agy persistent session idle-reaped", "agent", s.agentID)
+		s.logger.Info("agy persistent session idle-reaped", "agent", s.agentID, "keyed", s.keyed)
 		s.b.sessMu.Lock()
-		if s.b.sessions[s.agentID] == s {
-			delete(s.b.sessions, s.agentID)
+		if s.b.sessions[s.pk()] == s {
+			delete(s.b.sessions, s.pk())
 		}
 		s.b.sessMu.Unlock()
 		s.close()
 	})
+	return true
 }
 
 func (b *AgyBackend) backgroundHandler() BackgroundTurnFunc {
@@ -246,33 +274,39 @@ func (b *AgyBackend) backgroundHandler() BackgroundTurnFunc {
 	return b.onBackgroundTurn
 }
 
-// evictConflictingSession releases any pooled main-chat session whose
-// mcp_config.json differs from mcpConfig so a per-turn call (thread / OneShot)
-// calling holdAgyWorkspace does not block until the idle reap timeout.
+// evictConflictingSession releases any pooled session for agentID whose
+// mcp_config.json differs from mcpConfig so a turn calling holdAgyWorkspace
+// does not block until the idle reap timeout.
 func (b *AgyBackend) evictConflictingSession(agentID, mcpConfig string) {
 	b.sessMu.Lock()
-	sess := b.sessions[agentID]
-	if sess == nil || sess.mcpConfig == mcpConfig {
-		b.sessMu.Unlock()
-		return
+	var idleClose []*agyPersistentSession
+	var deadWait []*agyPersistentSession
+	for pk, sess := range b.sessions {
+		if sess == nil || sess.agentID != agentID || sess.mcpConfig == mcpConfig {
+			continue
+		}
+		sess.mu.Lock()
+		switch sess.state {
+		case sessIdle:
+			sess.closing = true
+			sess.mu.Unlock()
+			delete(b.sessions, pk)
+			idleClose = append(idleClose, sess)
+		case sessInTurn:
+			sess.closeAfterTurn = true
+			sess.mu.Unlock()
+		default: // sessDead
+			sess.mu.Unlock()
+			delete(b.sessions, pk)
+			deadWait = append(deadWait, sess)
+		}
 	}
-	sess.mu.Lock()
-	switch sess.state {
-	case sessIdle:
-		sess.closing = true
-		sess.mu.Unlock()
-		delete(b.sessions, agentID)
-		b.sessMu.Unlock()
+	b.sessMu.Unlock()
+	for _, sess := range idleClose {
 		sess.close()
 		sess.awaitDead(agyCloseGrace)
-	case sessInTurn:
-		sess.closeAfterTurn = true
-		sess.mu.Unlock()
-		b.sessMu.Unlock()
-	default: // sessDead
-		sess.mu.Unlock()
-		delete(b.sessions, agentID)
-		b.sessMu.Unlock()
+	}
+	for _, sess := range deadWait {
 		sess.awaitDead(agyCloseGrace)
 	}
 }
@@ -285,6 +319,14 @@ func (b *AgyBackend) chatViaSession(ctx context.Context, agent *Agent, userMessa
 	dir := agentDir(agent.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create agent dir: %w", err)
+	}
+
+	sessionKey := opts.SessionKey
+	keyed := sessionKey != ""
+	poolKey := agent.ID
+	if keyed {
+		poolKey = keyedPoolKey(agent.ID, sessionKey)
+		b.threadIdle.record(agent, false)
 	}
 
 	sharedPrompt, extra := splitAgySystemPrompt(systemPrompt, opts.SystemPromptExtraApplied)
@@ -310,20 +352,20 @@ func (b *AgyBackend) chatViaSession(ctx context.Context, agent *Agent, userMessa
 	}
 	fp := agySessionFingerprint(bin, agent.Model, effectiveEffort, agentName, mcpConfig, opts.ConversationKey)
 
-	storedID := readAgyConversationID(dir, "")
+	storedID := readAgyConversationID(dir, sessionKey)
 	staleStored := false
 	if storedID != "" && !agyConversationExists(storedID) {
 		b.logger.Info("agy: stored conversation is gone, starting fresh",
 			"agent", agent.ID, "staleId", storedID)
-		_ = os.Remove(agyConversationRefPath(dir, ""))
+		_ = os.Remove(agyConversationRefPath(dir, sessionKey))
 		storedID = ""
 		staleStored = true
 	}
-	needReset := storedID != "" && agyConversationResetDue(storedID, "", opts.AutomatedTrigger, agent.ID, agent.ResumeIdleDuration(), b.logger)
+	needReset := storedID != "" && agyConversationResetDue(storedID, sessionKey, opts.AutomatedTrigger, agent.ID, agent.ResumeIdleDuration(), b.logger)
 
 	for attempt := 0; attempt < 3; attempt++ {
 		b.sessMu.Lock()
-		sess := b.sessions[agent.ID]
+		sess := b.sessions[poolKey]
 		var retire *agyPersistentSession
 		if sess != nil {
 			convID := sess.currentConversationID()
@@ -333,11 +375,12 @@ func (b *AgyBackend) chatViaSession(ctx context.Context, agent *Agent, userMessa
 			if !sess.healthy(fp) || needReset || convMismatch {
 				b.logger.Debug("agy persistent session respawn",
 					"agent", agent.ID,
+					"keyed", keyed,
 					"healthy", sess.healthy(fp),
 					"reset", needReset,
 					"convMismatch", convMismatch)
 				retire = sess
-				delete(b.sessions, agent.ID)
+				delete(b.sessions, poolKey)
 				sess = nil
 			}
 		}
@@ -365,8 +408,8 @@ func (b *AgyBackend) chatViaSession(ctx context.Context, agent *Agent, userMessa
 			}
 			// Session died between healthy check and startTurn: drop it and respawn once.
 			b.sessMu.Lock()
-			if b.sessions[agent.ID] == sess {
-				delete(b.sessions, agent.ID)
+			if b.sessions[poolKey] == sess {
+				delete(b.sessions, poolKey)
 			}
 			b.sessMu.Unlock()
 			sess.close()
@@ -374,11 +417,15 @@ func (b *AgyBackend) chatViaSession(ctx context.Context, agent *Agent, userMessa
 			continue
 		}
 
-		// Spawn path: old session (if any) is already dead, so dropping the
+		// Spawn path: release any sibling session holding a different
+		// mcp_config.json so holdAgyWorkspace never deadlocks.
+		b.evictConflictingSession(agent.ID, mcpConfig)
+
+		// Old session (if any) is already dead, so dropping the
 		// conversation now cannot race a live agy process.
 		resumeID := storedID
 		if needReset && resumeID != "" {
-			if dropAgyConversation(dir, "", resumeID, b.logger) {
+			if dropAgyConversation(dir, sessionKey, resumeID, b.logger) {
 				resumeID = ""
 				storedID = ""
 				needReset = false
@@ -407,27 +454,30 @@ func (b *AgyBackend) chatViaSession(ctx context.Context, agent *Agent, userMessa
 			return nil, fmt.Errorf("prepare agy workspace: %w", err)
 		}
 
-		newSess, err := b.spawnSession(agent, bin, dir, fp, mcpConfig, resumeID, agentName, opts, release)
+		newSess, err := b.spawnSession(agent, poolKey, sessionKey, bin, dir, fp, mcpConfig, resumeID, agentName, opts, release)
 		if err != nil {
 			release()
 			return nil, err
 		}
 
 		b.sessMu.Lock()
-		if existing := b.sessions[agent.ID]; existing != nil && existing.healthy(fp) {
+		if existing := b.sessions[poolKey]; existing != nil && existing.healthy(fp) {
 			b.sessMu.Unlock()
 			newSess.close()
 			newSess.awaitDead(2 * time.Second)
 			continue
 		}
-		b.sessions[agent.ID] = newSess
+		b.sessions[poolKey] = newSess
 		b.sessMu.Unlock()
+		if keyed {
+			b.evictExcessIdleKeyed(agent.ID, poolKey)
+		}
 
 		ch, err := newSess.startTurn(ctx, msg, extra)
 		if err != nil {
 			b.sessMu.Lock()
-			if b.sessions[agent.ID] == newSess {
-				delete(b.sessions, agent.ID)
+			if b.sessions[poolKey] == newSess {
+				delete(b.sessions, poolKey)
 			}
 			b.sessMu.Unlock()
 			newSess.close()
@@ -439,7 +489,7 @@ func (b *AgyBackend) chatViaSession(ctx context.Context, agent *Agent, userMessa
 	return nil, fmt.Errorf("agy persistent session unavailable after retry")
 }
 
-func (b *AgyBackend) spawnSession(agent *Agent, bin, dir, fp, mcpConfig, resumeID, agentName string, opts ChatOptions, release func()) (*agyPersistentSession, error) {
+func (b *AgyBackend) spawnSession(agent *Agent, poolKey, sessionKey, bin, dir, fp, mcpConfig, resumeID, agentName string, opts ChatOptions, release func()) (*agyPersistentSession, error) {
 	procCtx, procCancel := context.WithCancel(context.Background())
 	fail := func(err error) (*agyPersistentSession, error) {
 		procCancel()
@@ -465,6 +515,9 @@ func (b *AgyBackend) spawnSession(agent *Agent, bin, dir, fp, mcpConfig, resumeI
 	s := &agyPersistentSession{
 		b:              b,
 		agentID:        agent.ID,
+		poolKey:        poolKey,
+		sessionKey:     sessionKey,
+		keyed:          sessionKey != "",
 		dir:            dir,
 		logger:         b.logger,
 		fingerprint:    fp,
@@ -561,8 +614,8 @@ func (s *agyPersistentSession) startTurn(ctx context.Context, userMessage, extra
 			s.mu.Unlock()
 
 			s.b.sessMu.Lock()
-			if s.b.sessions[s.agentID] == s {
-				delete(s.b.sessions, s.agentID)
+			if s.b.sessions[s.pk()] == s {
+				delete(s.b.sessions, s.pk())
 			}
 			s.b.sessMu.Unlock()
 
@@ -597,6 +650,10 @@ func isAgyTurnOpeningEvent(ev agyStreamEvent) bool {
 }
 
 func (s *agyPersistentSession) openUnsolicitedLocked() {
+	if s.keyed {
+		// Never leak a thread's unsolicited output into the main chat transcript.
+		return
+	}
 	handler := s.b.backgroundHandler()
 	if handler == nil {
 		return
@@ -632,8 +689,8 @@ func (s *agyPersistentSession) openUnsolicitedLocked() {
 		s.closing = true
 		s.mu.Unlock()
 		s.b.sessMu.Lock()
-		if s.b.sessions[s.agentID] == s {
-			delete(s.b.sessions, s.agentID)
+		if s.b.sessions[s.pk()] == s {
+			delete(s.b.sessions, s.pk())
 		}
 		s.b.sessMu.Unlock()
 		s.stdinW.close()
@@ -707,8 +764,8 @@ func (s *agyPersistentSession) readLoop(stdout io.Reader) {
 			s.closing = true
 			s.mu.Unlock()
 			s.b.sessMu.Lock()
-			if s.b.sessions[s.agentID] == s {
-				delete(s.b.sessions, s.agentID)
+			if s.b.sessions[s.pk()] == s {
+				delete(s.b.sessions, s.pk())
 			}
 			s.b.sessMu.Unlock()
 			s.stdinW.close()
@@ -772,8 +829,12 @@ func (s *agyPersistentSession) completeTurn() {
 	s.turnAborted = false
 	s.closeAfterTurn = false
 	s.state = sessIdle
+	s.lastActivity = time.Now()
 	if !closeAfter && !s.closing {
-		s.armReapLocked()
+		if !s.armReapLocked() {
+			s.closing = true
+			closeAfter = true
+		}
 	}
 	s.mu.Unlock()
 
@@ -842,7 +903,7 @@ func (s *agyPersistentSession) completeTurn() {
 
 	staleDrop := false
 	if s.resumeID != "" && turnCount == 1 && res.text == "" && processError != "" && isAgyStaleConversationError(processError) {
-		_ = os.Remove(agyConversationRefPath(s.dir, ""))
+		_ = os.Remove(agyConversationRefPath(s.dir, s.sessionKey))
 		s.logger.Info("agy: dropped stale conversation id after resume failure",
 			"agent", s.agentID, "staleId", s.resumeID)
 		staleDrop = true
@@ -872,8 +933,8 @@ func (s *agyPersistentSession) completeTurn() {
 	}
 
 	if res.conversationID != "" {
-		if readAgyConversationID(s.dir, "") != res.conversationID {
-			writeAgyConversationID(s.dir, "", res.conversationID, s.logger)
+		if readAgyConversationID(s.dir, s.sessionKey) != res.conversationID {
+			writeAgyConversationID(s.dir, s.sessionKey, res.conversationID, s.logger)
 		}
 		if !unsolicited {
 			writeAgyConversationExtra(s.dir, res.conversationID, extra, s.logger)
@@ -893,8 +954,8 @@ func (s *agyPersistentSession) completeTurn() {
 
 func (s *agyPersistentSession) evictAndClose() {
 	s.b.sessMu.Lock()
-	if s.b.sessions[s.agentID] == s {
-		delete(s.b.sessions, s.agentID)
+	if s.b.sessions[s.pk()] == s {
+		delete(s.b.sessions, s.pk())
 	}
 	s.b.sessMu.Unlock()
 	s.close()
@@ -982,7 +1043,7 @@ func (s *agyPersistentSession) onEOF() {
 					"waitErr", waitErr, "stderr", stderr)
 			}
 			if s.resumeID != "" && turnCount == 1 && res.text == "" && processError != "" && isAgyStaleConversationError(processError) {
-				_ = os.Remove(agyConversationRefPath(s.dir, ""))
+				_ = os.Remove(agyConversationRefPath(s.dir, s.sessionKey))
 				s.logger.Info("agy: dropped stale conversation id after resume failure",
 					"agent", s.agentID, "staleId", s.resumeID)
 			}
@@ -991,8 +1052,8 @@ func (s *agyPersistentSession) onEOF() {
 			} else {
 				usage := s.turnUsage(res)
 				if res.conversationID != "" {
-					if readAgyConversationID(s.dir, "") != res.conversationID {
-						writeAgyConversationID(s.dir, "", res.conversationID, s.logger)
+					if readAgyConversationID(s.dir, s.sessionKey) != res.conversationID {
+						writeAgyConversationID(s.dir, s.sessionKey, res.conversationID, s.logger)
 					}
 					writeAgyConversationExtra(s.dir, res.conversationID, extra, s.logger)
 				}
@@ -1007,20 +1068,26 @@ func (s *agyPersistentSession) onEOF() {
 	}
 
 	s.b.sessMu.Lock()
-	if s.b.sessions[s.agentID] == s {
-		delete(s.b.sessions, s.agentID)
+	if s.b.sessions[s.pk()] == s {
+		delete(s.b.sessions, s.pk())
 	}
 	s.b.sessMu.Unlock()
 }
 
-// CloseSession terminates any live persistent agy process for agentID.
+// CloseSession terminates any live persistent agy processes (main and keyed)
+// for agentID.
 func (b *AgyBackend) CloseSession(agentID string) {
 	b.sessMu.Lock()
-	sess := b.sessions[agentID]
-	delete(b.sessions, agentID)
+	var list []*agyPersistentSession
+	for pk, s := range b.sessions {
+		if s.agentID == agentID {
+			list = append(list, s)
+			delete(b.sessions, pk)
+		}
+	}
 	b.sessMu.Unlock()
-	if sess != nil {
-		sess.close()
+	for _, s := range list {
+		s.close()
 	}
 }
 
@@ -1042,42 +1109,180 @@ func closeAgySessionsSync(sessions []*agyPersistentSession) {
 	wg.Wait()
 }
 
-// CloseSessionSync terminates agentID's persistent agy process and waits
-// (bounded) for it to exit so subsequent destructive session operations cannot
-// race a live process.
+// CloseSessionSync terminates agentID's persistent agy processes (main and
+// keyed) and waits (bounded) for them to exit so subsequent destructive
+// session operations cannot race a live process.
 func (b *AgyBackend) CloseSessionSync(agentID string) {
 	b.sessMu.Lock()
-	sess := b.sessions[agentID]
-	delete(b.sessions, agentID)
+	var list []*agyPersistentSession
+	for pk, s := range b.sessions {
+		if s.agentID == agentID {
+			list = append(list, s)
+			delete(b.sessions, pk)
+		}
+	}
+	b.sessMu.Unlock()
+	if len(list) > 0 {
+		closeAgySessionsSync(list)
+	}
+}
+
+// CloseKeyedSessionSync terminates the keyed persistent agy process for
+// (agentID, sessionKey), if any, and waits for it to exit.
+func (b *AgyBackend) CloseKeyedSessionSync(agentID, sessionKey string) {
+	if sessionKey == "" {
+		return
+	}
+	pk := keyedPoolKey(agentID, sessionKey)
+	b.sessMu.Lock()
+	sess := b.sessions[pk]
+	delete(b.sessions, pk)
 	b.sessMu.Unlock()
 	if sess != nil {
 		closeAgySessionsSync([]*agyPersistentSession{sess})
 	}
 }
 
-// CloseSessionAfterTurn closes agentID's persistent agy session immediately if
-// it is idle, or marks it to close right after the active turn finishes. Used
-// by a main-chat self-initiated device switch so the caller's in-flight HTTP
-// tool call can finish cleanly before the process exits.
+// HasKeyedSession reports whether a keyed persistent agy process is pooled for
+// (agentID, sessionKey).
+func (b *AgyBackend) HasKeyedSession(agentID, sessionKey string) bool {
+	b.sessMu.Lock()
+	defer b.sessMu.Unlock()
+	return b.sessions[keyedPoolKey(agentID, sessionKey)] != nil
+}
+
+// setKeyedIdleTimeout updates the agent's thread idle timeout and reschedules
+// (or closes) any idle keyed agy sessions.
+func (b *AgyBackend) setKeyedIdleTimeout(a *Agent) {
+	if !b.threadIdle.record(a, true) {
+		return
+	}
+	newTimeout := b.threadIdle.get(a.ID)
+	b.sessMu.Lock()
+	var toClose []*agyPersistentSession
+	for pk, s := range b.sessions {
+		if !s.keyed || s.agentID != a.ID {
+			continue
+		}
+		s.mu.Lock()
+		if s.state != sessIdle || s.closing {
+			s.mu.Unlock()
+			continue
+		}
+		if newTimeout <= 0 {
+			s.closing = true
+			if s.reapTimer != nil {
+				s.reapTimer.Stop()
+				s.reapTimer = nil
+			}
+			s.mu.Unlock()
+			delete(b.sessions, pk)
+			toClose = append(toClose, s)
+			continue
+		}
+		rem := time.Until(s.lastActivity.Add(newTimeout))
+		if rem <= 0 {
+			s.closing = true
+			if s.reapTimer != nil {
+				s.reapTimer.Stop()
+				s.reapTimer = nil
+			}
+			s.mu.Unlock()
+			delete(b.sessions, pk)
+			toClose = append(toClose, s)
+			continue
+		}
+		s.armReapWithLocked(rem)
+		s.mu.Unlock()
+	}
+	b.sessMu.Unlock()
+	for _, s := range toClose {
+		s.close()
+	}
+}
+
+// evictExcessIdleKeyed closes the oldest idle keyed agy sessions for agentID
+// when their count exceeds maxIdleKeyedSessionsPerAgent.
+func (b *AgyBackend) evictExcessIdleKeyed(agentID, keepPoolKey string) {
+	capN := maxIdleKeyedSessionsPerAgent
+	if capN <= 0 {
+		return
+	}
+	limit := capN - 1
+	if limit < 0 {
+		limit = 0
+	}
+	type idleItem struct {
+		pk   string
+		s    *agyPersistentSession
+		last time.Time
+	}
+	b.sessMu.Lock()
+	var idle []idleItem
+	for pk, s := range b.sessions {
+		if !s.keyed || s.agentID != agentID || pk == keepPoolKey {
+			continue
+		}
+		s.mu.Lock()
+		if s.state == sessIdle && !s.closing {
+			idle = append(idle, idleItem{pk: pk, s: s, last: s.lastActivity})
+		}
+		s.mu.Unlock()
+	}
+	var toClose []*agyPersistentSession
+	for len(idle) > limit {
+		oldestIdx := 0
+		for i := 1; i < len(idle); i++ {
+			if idle[i].last.Before(idle[oldestIdx].last) {
+				oldestIdx = i
+			}
+		}
+		victim := idle[oldestIdx]
+		idle = append(idle[:oldestIdx], idle[oldestIdx+1:]...)
+		victim.s.mu.Lock()
+		if victim.s.state == sessIdle && !victim.s.closing {
+			victim.s.closing = true
+			if victim.s.reapTimer != nil {
+				victim.s.reapTimer.Stop()
+				victim.s.reapTimer = nil
+			}
+			victim.s.mu.Unlock()
+			delete(b.sessions, victim.pk)
+			toClose = append(toClose, victim.s)
+		} else {
+			victim.s.mu.Unlock()
+		}
+	}
+	b.sessMu.Unlock()
+	for _, s := range toClose {
+		s.close()
+	}
+}
+
+// CloseSessionAfterTurn closes agentID's persistent agy sessions immediately
+// if idle, or marks active ones to close right after their current turn ends.
 func (b *AgyBackend) CloseSessionAfterTurn(agentID string) {
 	b.sessMu.Lock()
-	sess := b.sessions[agentID]
-	if sess == nil {
-		b.sessMu.Unlock()
-		return
-	}
-	sess.mu.Lock()
-	if sess.state == sessInTurn {
-		sess.closeAfterTurn = true
+	var toClose []*agyPersistentSession
+	for pk, sess := range b.sessions {
+		if sess.agentID != agentID {
+			continue
+		}
+		sess.mu.Lock()
+		if sess.state == sessInTurn {
+			sess.closeAfterTurn = true
+			sess.mu.Unlock()
+			continue
+		}
+		sess.closing = true
 		sess.mu.Unlock()
-		b.sessMu.Unlock()
-		return
+		delete(b.sessions, pk)
+		toClose = append(toClose, sess)
 	}
-	sess.closing = true
-	sess.mu.Unlock()
-	delete(b.sessions, agentID)
 	b.sessMu.Unlock()
-	closeAgySessionsSync([]*agyPersistentSession{sess})
+	if len(toClose) > 0 {
+		closeAgySessionsSync(toClose)
+	}
 }
 
 // CloseAllSessions terminates every live persistent agy process.

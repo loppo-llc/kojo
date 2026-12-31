@@ -494,6 +494,8 @@ type ClaudeBackend struct {
 	// Per-agent background wait cap overrides (see keyedLingerMaxFor).
 	lingerMaxMu      sync.Mutex
 	lingerMaxByAgent map[string]keyedLingerMaxEntry
+	// Per-agent thread/keyed process idle timeout overrides (Agent.ThreadIdleMinutes).
+	threadIdle keyedIdleStore
 	// exitNotices counts, per agent, keyed sessions whose exit handling (the
 	// abandoned notice and the surface release) is still running.
 	exitNoticeMu sync.Mutex
@@ -624,11 +626,11 @@ func (b *ClaudeBackend) Chat(ctx context.Context, agent *Agent, userMessage stri
 	if persistentSessionsEnabled() && !b.ephemeral && !opts.OneShot && opts.SessionKey == "" {
 		return b.chatViaSession(ctx, agent, userMessage, systemPrompt, opts)
 	}
-	// Keyed lingering session (Slack thread turns that opted in): runs on a
-	// live process that survives the turn's result only while background
-	// tasks are pending. handled=false (per-agent cap reached) falls through
-	// to the legacy per-turn spawn below.
-	if persistentSessionsEnabled() && !b.ephemeral && !opts.OneShot && opts.SessionKey != "" && opts.LingerBackgroundTasks {
+	// Keyed persistent session (WebUI / Slack / Discord / GroupDM threads):
+	// runs on a live process that stays warm across turns for the agent's
+	// ThreadIdleTimeout (or while run_in_background tasks are pending when
+	// LingerBackgroundTasks is set). handled=false falls through to per-turn.
+	if persistentSessionsEnabled() && !b.ephemeral && !opts.OneShot && opts.SessionKey != "" && (opts.LingerBackgroundTasks || agent.ThreadIdleTimeout() > 0) {
 		if ch, handled, err := b.chatViaKeyedSession(ctx, agent, userMessage, systemPrompt, opts); handled {
 			return ch, err
 		}

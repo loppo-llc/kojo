@@ -186,7 +186,11 @@ func (s *claudeSession) onBackgroundTasksChanged(tasks []claudeBackgroundTask) {
 		return
 	}
 	if n == 0 {
-		s.armGraceLocked()
+		wait := keyedLingerGrace
+		if idle := s.effectiveKeyedIdleLocked(); idle > wait {
+			wait = idle
+		}
+		s.armGraceWithLocked(wait)
 		s.mu.Unlock()
 		return
 	}
@@ -438,13 +442,19 @@ func (s *claudeSession) afterKeyedTurnLocked(unsolicited bool) (pending int, clo
 		s.armLingerMaxLocked()
 		return s.pendingTasks, false
 	}
-	// Nothing pending. A plain solicited turn on a session that never
-	// lingered closes right away — exactly today's close-at-result. After a
-	// notification turn (or once the session has lingered) keep a short
-	// grace so a follow-up notification or a steered user line can land.
-	if unsolicited || s.lingerTimer != nil {
+	// Nothing pending. Keep the process warm up to the agent's configured
+	// ThreadIdleTimeout (or keyedLingerGrace after a notification/lingered
+	// turn, whichever is longer). When ThreadIdleMinutes == -1 (idle == 0)
+	// and the session never lingered, close immediately at result.
+	idle := s.effectiveKeyedIdleLocked()
+	wait := idle
+	if (unsolicited || s.lingerTimer != nil) && keyedLingerGrace > wait {
+		wait = keyedLingerGrace
+	}
+	if wait > 0 {
+		s.lastActivity = time.Now()
 		s.noteKeyedTurnEndLocked()
-		s.armGraceLocked()
+		s.armGraceWithLocked(wait)
 		return 0, false
 	}
 	// Claim the close under the same lock that exposes sessIdle so a racing
@@ -453,10 +463,21 @@ func (s *claudeSession) afterKeyedTurnLocked(unsolicited bool) (pending int, clo
 	return 0, true
 }
 
+func (s *claudeSession) effectiveKeyedIdleLocked() time.Duration {
+	if s.b != nil {
+		return s.b.threadIdle.get(s.agentID)
+	}
+	return defaultThreadIdleTimeout
+}
+
 func (s *claudeSession) armGraceLocked() {
+	s.armGraceWithLocked(keyedLingerGrace)
+}
+
+func (s *claudeSession) armGraceWithLocked(wait time.Duration) {
 	s.stopGraceLocked()
 	gen := s.graceGen
-	s.graceTimer = time.AfterFunc(keyedLingerGrace, func() {
+	s.graceTimer = time.AfterFunc(wait, func() {
 		s.mu.Lock()
 		if gen != s.graceGen || s.state != sessIdle || s.pendingTasks > 0 || s.closing {
 			s.mu.Unlock()
@@ -467,7 +488,7 @@ func (s *claudeSession) armGraceLocked() {
 		s.setClosingLocked()
 		s.graceTimer = nil
 		s.mu.Unlock()
-		s.logger.Info("keyed claude session: linger grace elapsed; closing", "agent", s.agentID, "sessionKey", s.sessionKey)
+		s.logger.Info("keyed claude session: idle timeout elapsed; closing", "agent", s.agentID, "sessionKey", s.sessionKey, "timeout", wait)
 		s.closeKeyed("")
 	})
 }
@@ -716,6 +737,7 @@ func (b *ClaudeBackend) chatViaKeyedSession(ctx context.Context, agent *Agent, u
 		return nil, true, fmt.Errorf("prepare claude project dir: %w", err)
 	}
 	b.recordKeyedLingerMax(agent, false)
+	b.threadIdle.record(agent, false)
 	pk := keyedPoolKey(agent.ID, opts.SessionKey)
 	canAnswer := opts.OnQuestionReady != nil
 
@@ -747,17 +769,31 @@ func (b *ClaudeBackend) chatViaKeyedSession(ctx context.Context, agent *Agent, u
 		}
 		if sess != nil && inv.sessionWasReset {
 			// Context-threshold reset: the live process still holds the
-			// context the reset drops. The fingerprint is deliberately NOT a
-			// respawn reason for keyed sessions (the Slack speaker line in the
-			// system prompt changes per message); a keyed process only exists
-			// while its background tasks are pending, and respawning would
-			// kill them.
+			// context the reset drops.
 			delete(b.sessions, pk)
 			b.sessMu.Unlock()
 			sess.markCloseReason("コンテキスト上限によるセッションリセット")
 			closeSessionsSync([]*claudeSession{sess})
 			removeClaudeSession(agent.ID, opts.SessionKey)
 			continue
+		}
+		if sess != nil {
+			wantConfigFP := fingerprintKeyedArgs(inv.args)
+			sess.mu.Lock()
+			configStale := sess.state == sessIdle && sess.pendingTasks == 0 && !sess.closing &&
+				sess.keyedConfigFP != "" && sess.keyedConfigFP != wantConfigFP
+			if configStale {
+				sess.setClosingLocked()
+			}
+			sess.mu.Unlock()
+			if configStale {
+				// Model, effort, MCP, or tool settings changed while the keyed
+				// process sat idle with no background tasks: respawn cleanly.
+				delete(b.sessions, pk)
+				b.sessMu.Unlock()
+				closeSessionsSync([]*claudeSession{sess})
+				continue
+			}
 		}
 		spawned := false
 		if sess == nil {
@@ -773,6 +809,9 @@ func (b *ClaudeBackend) chatViaKeyedSession(ctx context.Context, agent *Agent, u
 			spawned = true
 		}
 		b.sessMu.Unlock()
+		if spawned {
+			b.evictExcessIdleKeyed(agent.ID, pk)
+		}
 
 		// Same context-injection rule as the per-turn path for a fresh
 		// process; a reused live process already holds the thread context.
@@ -889,6 +928,108 @@ func (b *ClaudeBackend) HasKeyedSession(agentID, sessionKey string) bool {
 	defer b.sessMu.Unlock()
 	_, ok := b.sessions[keyedPoolKey(agentID, sessionKey)]
 	return ok
+}
+
+// setKeyedIdleTimeout records the updated agent's thread idle timeout and
+// reschedules (or closes) any idle keyed sessions with no pending tasks.
+func (b *ClaudeBackend) setKeyedIdleTimeout(a *Agent) {
+	if !b.threadIdle.record(a, true) {
+		return
+	}
+	newTimeout := b.threadIdle.get(a.ID)
+	b.sessMu.Lock()
+	var sessions []*claudeSession
+	for _, s := range b.sessions {
+		if s.keyed && s.agentID == a.ID {
+			sessions = append(sessions, s)
+		}
+	}
+	b.sessMu.Unlock()
+	var toClose []*claudeSession
+	for _, s := range sessions {
+		s.mu.Lock()
+		if s.state != sessIdle || s.pendingTasks > 0 || s.closing {
+			s.mu.Unlock()
+			continue
+		}
+		wait := newTimeout
+		if s.lingerTimer != nil && keyedLingerGrace > wait {
+			wait = keyedLingerGrace
+		}
+		if wait <= 0 {
+			s.setClosingLocked()
+			s.mu.Unlock()
+			toClose = append(toClose, s)
+			continue
+		}
+		rem := time.Until(s.lastActivity.Add(wait))
+		if rem <= 0 {
+			s.setClosingLocked()
+			s.mu.Unlock()
+			toClose = append(toClose, s)
+			continue
+		}
+		s.armGraceWithLocked(rem)
+		s.mu.Unlock()
+	}
+	for _, s := range toClose {
+		s.closeKeyed("")
+	}
+}
+
+// evictExcessIdleKeyed closes the oldest idle keyed sessions (with no pending
+// background tasks) for agentID when their count exceeds
+// maxIdleKeyedSessionsPerAgent.
+func (b *ClaudeBackend) evictExcessIdleKeyed(agentID, keepPoolKey string) {
+	capN := maxIdleKeyedSessionsPerAgent
+	if capN <= 0 {
+		return
+	}
+	b.sessMu.Lock()
+	var candidates []*claudeSession
+	for pk, s := range b.sessions {
+		if !s.keyed || s.agentID != agentID || pk == keepPoolKey {
+			continue
+		}
+		candidates = append(candidates, s)
+	}
+	b.sessMu.Unlock()
+
+	type idleItem struct {
+		s    *claudeSession
+		last time.Time
+	}
+	var idle []idleItem
+	for _, s := range candidates {
+		s.mu.Lock()
+		if s.state == sessIdle && s.pendingTasks == 0 && !s.closing {
+			idle = append(idle, idleItem{s: s, last: s.lastActivity})
+		}
+		s.mu.Unlock()
+	}
+	// Reserve 1 slot for keepPoolKey once its turn finishes.
+	limit := capN - 1
+	if limit < 0 {
+		limit = 0
+	}
+	for len(idle) > limit {
+		oldestIdx := 0
+		for i := 1; i < len(idle); i++ {
+			if idle[i].last.Before(idle[oldestIdx].last) {
+				oldestIdx = i
+			}
+		}
+		victim := idle[oldestIdx].s
+		idle = append(idle[:oldestIdx], idle[oldestIdx+1:]...)
+		victim.mu.Lock()
+		if victim.state == sessIdle && victim.pendingTasks == 0 && !victim.closing {
+			victim.setClosingLocked()
+			victim.mu.Unlock()
+			victim.closeKeyed("")
+		} else {
+			victim.mu.Unlock()
+		}
+	}
 }
 
 func (b *ClaudeBackend) beginKeyedExitNotice(agentID string) {

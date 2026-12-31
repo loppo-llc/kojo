@@ -104,8 +104,12 @@ func piSessionFingerprint(bin, provider, model, effort, upstreamURL, apiKey, sys
 type piPersistentSession struct {
 	b           *PiBackend
 	agentID     string
+	poolKey     string
+	sessionKey  string
+	keyed       bool
 	dir         string
 	home        string
+	cfgDir      string // per-keyed-session isolated config dir (cleaned up on exit)
 	logger      *slog.Logger
 	fingerprint string
 	provider    string
@@ -127,11 +131,12 @@ type piPersistentSession struct {
 	killed     chan struct{}
 	identReady chan struct{}
 
-	mu          sync.Mutex
-	state       sessionState
-	closing     bool
-	sessionFile string
-	reapTimer   *time.Timer
+	mu           sync.Mutex
+	state        sessionState
+	closing      bool
+	sessionFile  string
+	lastActivity time.Time
+	reapTimer    *time.Timer
 
 	// active turn (guarded by mu)
 	acc             *piTurnAccumulator
@@ -175,6 +180,23 @@ func (s *piPersistentSession) forceKill() {
 	})
 }
 
+func (s *piPersistentSession) pk() string {
+	if s.poolKey != "" {
+		return s.poolKey
+	}
+	return s.agentID
+}
+
+func (s *piPersistentSession) effectiveIdleTimeout() time.Duration {
+	if s.keyed {
+		if s.b != nil {
+			return s.b.threadIdle.get(s.agentID)
+		}
+		return defaultThreadIdleTimeout
+	}
+	return piSessionIdleTimeout
+}
+
 func (s *piPersistentSession) cleanupResources() {
 	if s.relayCancel != nil {
 		s.relayCancel()
@@ -185,26 +207,40 @@ func (s *piPersistentSession) cleanupResources() {
 	if s.shellDir != "" {
 		reapPiShellDir(s.home, s.shellDir, s.logger)
 	}
+	if s.keyed && s.cfgDir != "" {
+		_ = os.RemoveAll(s.cfgDir)
+	}
 }
 
-func (s *piPersistentSession) resetReapTimerLocked() {
+func (s *piPersistentSession) resetReapTimerLocked() bool {
+	return s.resetReapTimerWithLocked(s.effectiveIdleTimeout())
+}
+
+func (s *piPersistentSession) resetReapTimerWithLocked(timeout time.Duration) bool {
 	if s.reapTimer != nil {
 		s.reapTimer.Stop()
+		s.reapTimer = nil
 	}
-	if s.closing || piSessionIdleTimeout <= 0 {
-		return
+	if s.closing {
+		return true
 	}
-	s.reapTimer = time.AfterFunc(piSessionIdleTimeout, func() {
+	if timeout <= 0 {
+		// For main sessions piSessionIdleTimeout<=0 disables reaping; for keyed
+		// sessions timeout==0 means ThreadIdleMinutes==-1 (close after turn).
+		return !s.keyed
+	}
+	s.reapTimer = time.AfterFunc(timeout, func() {
 		s.mu.Lock()
 		idle := s.state == sessIdle && !s.closing
 		s.mu.Unlock()
 		if !idle {
 			return
 		}
-		s.logger.Info("pi: idle persistent session reaped", "agent", s.agentID)
-		s.b.evictSession(s.agentID, s)
+		s.logger.Info("pi: idle persistent session reaped", "agent", s.agentID, "keyed", s.keyed)
+		s.b.evictSession(s.pk(), s)
 		s.closeAsync()
 	})
+	return true
 }
 
 func (s *piPersistentSession) closeAsync() {
@@ -235,29 +271,42 @@ func (s *piPersistentSession) closeSync() {
 	s.awaitKill()
 }
 
-func (b *PiBackend) evictSession(agentID string, target *piPersistentSession) {
+func (b *PiBackend) evictSession(poolKey string, target *piPersistentSession) {
 	b.sessMu.Lock()
-	if b.sessions[agentID] == target {
-		delete(b.sessions, agentID)
+	if b.sessions[poolKey] == target {
+		delete(b.sessions, poolKey)
 	}
 	b.sessMu.Unlock()
 }
 
-func (b *PiBackend) spawnPersistentSession(agent *Agent, target *piResolvedTarget, systemPrompt string, opts ChatOptions, bin string, prefixArgs []string, resumeFile, fp string) (*piPersistentSession, error) {
+func (b *PiBackend) spawnPersistentSession(agent *Agent, poolKey, sessionKey string, target *piResolvedTarget, systemPrompt string, opts ChatOptions, bin string, prefixArgs []string, resumeFile, fp string) (*piPersistentSession, error) {
 	dir := agentDir(agent.ID)
 	home := piHome(dir)
 	if err := ensurePiHome(home); err != nil {
 		return nil, fmt.Errorf("prepare pi home: %w", err)
 	}
-	mainCfgDir := piMainAgentDir(home)
-	if err := os.MkdirAll(mainCfgDir, 0o700); err != nil {
-		return nil, fmt.Errorf("pi: create main agent dir: %w", err)
+	keyed := sessionKey != ""
+	var cfgDir string
+	if keyed {
+		var err error
+		cfgDir, err = piNewTurnAgentDir(home)
+		if err != nil {
+			return nil, fmt.Errorf("pi: create keyed agent dir: %w", err)
+		}
+	} else {
+		cfgDir = piMainAgentDir(home)
+		if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+			return nil, fmt.Errorf("pi: create main agent dir: %w", err)
+		}
 	}
 
 	relayCtx, relayCancel := context.WithCancel(context.Background())
 	relay, err := startPiRelay(relayCtx, target.relayKind, target.upstreamURL, target.apiKey, target.localOnly)
 	if err != nil {
 		relayCancel()
+		if keyed {
+			_ = os.RemoveAll(cfgDir)
+		}
 		return nil, err
 	}
 
@@ -278,6 +327,9 @@ func (b *PiBackend) spawnPersistentSession(agent *Agent, target *piResolvedTarge
 		if shellDir != "" {
 			reapPiShellDir(home, shellDir, b.logger)
 		}
+		if keyed {
+			_ = os.RemoveAll(cfgDir)
+		}
 	}
 
 	modelsBytes, err := buildPiModelsJSON(target, relay.URL)
@@ -285,7 +337,7 @@ func (b *PiBackend) spawnPersistentSession(agent *Agent, target *piResolvedTarge
 		failCleanup()
 		return nil, fmt.Errorf("pi: build models.json: %w", err)
 	}
-	if err := atomicfile.WriteBytes(filepath.Join(mainCfgDir, "models.json"), modelsBytes, 0o600); err != nil {
+	if err := atomicfile.WriteBytes(filepath.Join(cfgDir, "models.json"), modelsBytes, 0o600); err != nil {
 		failCleanup()
 		return nil, fmt.Errorf("pi: write models.json: %w", err)
 	}
@@ -295,7 +347,7 @@ func (b *PiBackend) spawnPersistentSession(agent *Agent, target *piResolvedTarge
 		failCleanup()
 		return nil, fmt.Errorf("pi: build settings.json: %w", err)
 	}
-	if err := atomicfile.WriteBytes(filepath.Join(mainCfgDir, "settings.json"), settingsBytes, 0o600); err != nil {
+	if err := atomicfile.WriteBytes(filepath.Join(cfgDir, "settings.json"), settingsBytes, 0o600); err != nil {
 		failCleanup()
 		return nil, fmt.Errorf("pi: write settings.json: %w", err)
 	}
@@ -306,7 +358,7 @@ func (b *PiBackend) spawnPersistentSession(agent *Agent, target *piResolvedTarge
 		return nil, fmt.Errorf("pi: build mcp.json: %w", err)
 	}
 	hasMCP := len(mcpBytes) > 0
-	mcpPath := filepath.Join(mainCfgDir, "mcp.json")
+	mcpPath := filepath.Join(cfgDir, "mcp.json")
 	if hasMCP {
 		if err := atomicfile.WriteBytes(mcpPath, mcpBytes, 0o600); err != nil {
 			failCleanup()
@@ -318,18 +370,21 @@ func (b *PiBackend) spawnPersistentSession(agent *Agent, target *piResolvedTarge
 
 	sysPromptFile := ""
 	if strings.TrimSpace(systemPrompt) != "" {
-		sysPromptFile = filepath.Join(mainCfgDir, "system.md")
+		sysPromptFile = filepath.Join(cfgDir, "system.md")
 		if err := atomicfile.WriteBytes(sysPromptFile, []byte(systemPrompt), 0o600); err != nil {
 			failCleanup()
 			return nil, fmt.Errorf("pi: write system prompt: %w", err)
 		}
 	}
 
-	args := buildPiRPCArgs(prefixArgs, mainCfgDir, piSessionsDir(home), resumeFile, sysPromptFile, piSkillsDir(dir), hasMCP, target.modelRef, target.effort, false)
+	args := buildPiRPCArgs(prefixArgs, cfgDir, piSessionsDir(home), resumeFile, sysPromptFile, piSkillsDir(dir), hasMCP, target.modelRef, target.effort, false)
 	procCtx, procCancel := context.WithCancel(context.Background())
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	cmd.Env = piCommandEnv(agent.ID, dir)
+	if keyed {
+		cmd.Env = appendKojoTurnEnv(cmd.Env, opts)
+	}
 	setProcGroup(cmd)
 
 	stdinPipe, err := cmd.StdinPipe()
@@ -356,26 +411,31 @@ func (b *PiBackend) spawnPersistentSession(agent *Agent, target *piResolvedTarge
 	}
 
 	sess := &piPersistentSession{
-		b:           b,
-		agentID:     agent.ID,
-		dir:         dir,
-		home:        home,
-		logger:      b.logger,
-		fingerprint: fp,
-		provider:    target.provider,
-		model:       target.model,
-		relay:       relay,
-		relayCancel: relayCancel,
-		shellDir:    shellDir,
-		procCtx:     procCtx,
-		procCancel:  procCancel,
-		cmd:         cmd,
-		stdinW:      &piStdinWriter{w: stdinPipe},
-		stderr:      &stderrBuf,
-		killed:      make(chan struct{}),
-		identReady:  make(chan struct{}),
-		state:       sessIdle,
-		sessionFile: resumeFile,
+		b:            b,
+		agentID:      agent.ID,
+		poolKey:      poolKey,
+		sessionKey:   sessionKey,
+		keyed:        keyed,
+		dir:          dir,
+		home:         home,
+		cfgDir:       cfgDir,
+		logger:       b.logger,
+		fingerprint:  fp,
+		provider:     target.provider,
+		model:        target.model,
+		relay:        relay,
+		relayCancel:  relayCancel,
+		shellDir:     shellDir,
+		procCtx:      procCtx,
+		procCancel:   procCancel,
+		cmd:          cmd,
+		stdinW:       &piStdinWriter{w: stdinPipe},
+		stderr:       &stderrBuf,
+		killed:       make(chan struct{}),
+		identReady:   make(chan struct{}),
+		state:        sessIdle,
+		sessionFile:  resumeFile,
+		lastActivity: time.Now(),
 	}
 
 	sess.identMu.Lock()
@@ -413,7 +473,7 @@ func (s *piPersistentSession) readLoop(stdout io.Reader) {
 
 	waitErr := s.cmd.Wait()
 	s.stdinW.close()
-	s.b.evictSession(s.agentID, s)
+	s.b.evictSession(s.pk(), s)
 
 	s.mu.Lock()
 	if s.reapTimer != nil {
@@ -476,7 +536,7 @@ func (s *piPersistentSession) handleRecord(rec *piRPCRecord) {
 					s.mu.Lock()
 					s.sessionFile = st.SessionFile
 					s.mu.Unlock()
-					_ = writePiSessionFileFor(s.dir, "", st.SessionFile)
+					_ = writePiSessionFileFor(s.dir, s.sessionKey, st.SessionFile)
 				}
 			}
 		case "prompt":
@@ -521,7 +581,7 @@ func (s *piPersistentSession) handleRecord(rec *piRPCRecord) {
 		sf := s.sessionFile
 		s.mu.Unlock()
 		if sf != "" {
-			_ = writePiSessionFileFor(s.dir, "", sf)
+			_ = writePiSessionFileFor(s.dir, s.sessionKey, sf)
 		}
 	}
 }
@@ -540,7 +600,13 @@ func (s *piPersistentSession) finishTurnLocked(explicitErr string, aborted bool)
 	if s.state == sessInTurn {
 		s.state = sessIdle
 	}
-	s.resetReapTimerLocked()
+	s.lastActivity = time.Now()
+	if !s.resetReapTimerLocked() {
+		go func() {
+			s.b.evictSession(s.pk(), s)
+			s.closeAsync()
+		}()
+	}
 
 	if sink != nil {
 		if explicitErr != "" {
@@ -580,14 +646,29 @@ func (b *PiBackend) chatViaSession(ctx context.Context, agent *Agent, userMessag
 		return nil, fmt.Errorf("create agent dir: %w", err)
 	}
 
+	sessionKey := opts.SessionKey
+	keyed := sessionKey != ""
+	poolKey := agent.ID
+	if keyed {
+		poolKey = keyedPoolKey(agent.ID, sessionKey)
+		b.threadIdle.record(agent, false)
+	}
+
 	mcpBytes, err := buildPiMCPJSON(opts.MCPServers)
 	if err != nil {
 		return nil, fmt.Errorf("pi: build mcp.json: %w", err)
 	}
 	skillsFP := piSkillsFingerprint(piSkillsDir(dir))
+	fpPrompt := systemPrompt
+	if keyed {
+		// Keyed sessions may vary per-turn speaker/header hints inside the
+		// system prompt; match process-level config (model/effort/MCP/skills/
+		// auth/output-tokens) instead of respawning on prompt text tweaks.
+		fpPrompt = ""
+	}
 	fp := piSessionFingerprint(
 		bin, target.provider, target.model, target.effort,
-		target.upstreamURL, target.apiKey, systemPrompt, string(mcpBytes),
+		target.upstreamURL, target.apiKey, fpPrompt, string(mcpBytes),
 		skillsFP, target.maxOutputTokens,
 	)
 
@@ -595,12 +676,13 @@ func (b *PiBackend) chatViaSession(ctx context.Context, agent *Agent, userMessag
 	var stale *piPersistentSession
 
 	b.sessMu.Lock()
-	existing := b.sessions[agent.ID]
+	existing := b.sessions[poolKey]
 	if existing != nil {
 		existing.mu.Lock()
 		usable := existing.state == sessIdle && !existing.closing && existing.fingerprint == fp
 		if usable {
 			existing.state = sessInTurn
+			existing.lastActivity = time.Now()
 			if existing.reapTimer != nil {
 				existing.reapTimer.Stop()
 				existing.reapTimer = nil
@@ -608,7 +690,7 @@ func (b *PiBackend) chatViaSession(ctx context.Context, agent *Agent, userMessag
 			sess = existing
 		} else {
 			stale = existing
-			delete(b.sessions, agent.ID)
+			delete(b.sessions, poolKey)
 		}
 		existing.mu.Unlock()
 	}
@@ -618,7 +700,7 @@ func (b *PiBackend) chatViaSession(ctx context.Context, agent *Agent, userMessag
 		stale.closeSync()
 	}
 
-	resumeFile := readPiSessionFileFor(dir, "")
+	resumeFile := readPiSessionFileFor(dir, sessionKey)
 	resuming := sess != nil || resumeFile != ""
 
 	userMessage = injectSessionContexts(userMessage, opts, resuming)
@@ -627,19 +709,23 @@ func (b *PiBackend) chatViaSession(ctx context.Context, agent *Agent, userMessag
 	}
 
 	if sess == nil {
-		spawned, serr := b.spawnPersistentSession(agent, target, systemPrompt, opts, bin, prefixArgs, resumeFile, fp)
+		spawned, serr := b.spawnPersistentSession(agent, poolKey, sessionKey, target, systemPrompt, opts, bin, prefixArgs, resumeFile, fp)
 		if serr != nil {
 			return nil, serr
 		}
 		spawned.mu.Lock()
 		spawned.state = sessInTurn
+		spawned.lastActivity = time.Now()
 		spawned.mu.Unlock()
 		b.sessMu.Lock()
-		if prev := b.sessions[agent.ID]; prev != nil {
+		if prev := b.sessions[poolKey]; prev != nil {
 			go prev.closeAsync()
 		}
-		b.sessions[agent.ID] = spawned
+		b.sessions[poolKey] = spawned
 		b.sessMu.Unlock()
+		if keyed {
+			b.evictExcessIdleKeyed(agent.ID, poolKey)
+		}
 		sess = spawned
 	}
 
@@ -669,7 +755,7 @@ func (b *PiBackend) chatViaSession(ctx context.Context, agent *Agent, userMessag
 		sess.mu.Lock()
 		sess.finishTurnLocked("pi: write prompt failed: "+err.Error(), false)
 		sess.mu.Unlock()
-		b.evictSession(agent.ID, sess)
+		b.evictSession(poolKey, sess)
 		sess.closeAsync()
 		return nil, fmt.Errorf("pi: write prompt: %w", err)
 	}
@@ -697,7 +783,7 @@ func (b *PiBackend) chatViaSession(ctx context.Context, agent *Agent, userMessag
 			select {
 			case <-turnDone:
 			case <-time.After(piCloseGrace):
-				b.evictSession(agent.ID, sess)
+				b.evictSession(poolKey, sess)
 				sess.forceKill()
 			}
 		}
@@ -706,26 +792,172 @@ func (b *PiBackend) chatViaSession(ctx context.Context, agent *Agent, userMessag
 	return ch, nil
 }
 
-// CloseSession terminates any live persistent Pi process for agentID.
+// CloseSession terminates any live persistent Pi processes (main and keyed)
+// for agentID.
 func (b *PiBackend) CloseSession(agentID string) {
 	b.sessMu.Lock()
-	sess := b.sessions[agentID]
-	delete(b.sessions, agentID)
+	var list []*piPersistentSession
+	for pk, s := range b.sessions {
+		if s.agentID == agentID {
+			list = append(list, s)
+			delete(b.sessions, pk)
+		}
+	}
 	b.sessMu.Unlock()
-	if sess != nil {
-		sess.closeAsync()
+	for _, s := range list {
+		s.closeAsync()
 	}
 }
 
-// CloseSessionSync terminates agentID's persistent Pi process and waits for it
-// to exit.
+// CloseSessionSync terminates agentID's persistent Pi processes (main and
+// keyed) and waits for them to exit.
 func (b *PiBackend) CloseSessionSync(agentID string) {
 	b.sessMu.Lock()
-	sess := b.sessions[agentID]
-	delete(b.sessions, agentID)
+	var list []*piPersistentSession
+	for pk, s := range b.sessions {
+		if s.agentID == agentID {
+			list = append(list, s)
+			delete(b.sessions, pk)
+		}
+	}
+	b.sessMu.Unlock()
+	var wg sync.WaitGroup
+	for _, s := range list {
+		wg.Add(1)
+		go func(sess *piPersistentSession) {
+			defer wg.Done()
+			sess.closeSync()
+		}(s)
+	}
+	wg.Wait()
+}
+
+// CloseKeyedSessionSync terminates the keyed persistent Pi process for
+// (agentID, sessionKey), if any, and waits for it to exit.
+func (b *PiBackend) CloseKeyedSessionSync(agentID, sessionKey string) {
+	if sessionKey == "" {
+		return
+	}
+	pk := keyedPoolKey(agentID, sessionKey)
+	b.sessMu.Lock()
+	sess := b.sessions[pk]
+	delete(b.sessions, pk)
 	b.sessMu.Unlock()
 	if sess != nil {
 		sess.closeSync()
+	}
+}
+
+// HasKeyedSession reports whether a keyed persistent Pi process is pooled for
+// (agentID, sessionKey).
+func (b *PiBackend) HasKeyedSession(agentID, sessionKey string) bool {
+	b.sessMu.Lock()
+	defer b.sessMu.Unlock()
+	return b.sessions[keyedPoolKey(agentID, sessionKey)] != nil
+}
+
+// setKeyedIdleTimeout updates the agent's thread idle timeout and reschedules
+// (or closes) any idle keyed Pi sessions.
+func (b *PiBackend) setKeyedIdleTimeout(a *Agent) {
+	if !b.threadIdle.record(a, true) {
+		return
+	}
+	newTimeout := b.threadIdle.get(a.ID)
+	b.sessMu.Lock()
+	var toClose []*piPersistentSession
+	for pk, s := range b.sessions {
+		if !s.keyed || s.agentID != a.ID {
+			continue
+		}
+		s.mu.Lock()
+		if s.state != sessIdle || s.closing {
+			s.mu.Unlock()
+			continue
+		}
+		if newTimeout <= 0 {
+			if s.reapTimer != nil {
+				s.reapTimer.Stop()
+				s.reapTimer = nil
+			}
+			s.mu.Unlock()
+			delete(b.sessions, pk)
+			toClose = append(toClose, s)
+			continue
+		}
+		rem := time.Until(s.lastActivity.Add(newTimeout))
+		if rem <= 0 {
+			if s.reapTimer != nil {
+				s.reapTimer.Stop()
+				s.reapTimer = nil
+			}
+			s.mu.Unlock()
+			delete(b.sessions, pk)
+			toClose = append(toClose, s)
+			continue
+		}
+		s.resetReapTimerWithLocked(rem)
+		s.mu.Unlock()
+	}
+	b.sessMu.Unlock()
+	for _, s := range toClose {
+		s.closeAsync()
+	}
+}
+
+// evictExcessIdleKeyed closes the oldest idle keyed Pi sessions for agentID
+// when their count exceeds maxIdleKeyedSessionsPerAgent.
+func (b *PiBackend) evictExcessIdleKeyed(agentID, keepPoolKey string) {
+	capN := maxIdleKeyedSessionsPerAgent
+	if capN <= 0 {
+		return
+	}
+	limit := capN - 1
+	if limit < 0 {
+		limit = 0
+	}
+	type idleItem struct {
+		pk   string
+		s    *piPersistentSession
+		last time.Time
+	}
+	b.sessMu.Lock()
+	var idle []idleItem
+	for pk, s := range b.sessions {
+		if !s.keyed || s.agentID != agentID || pk == keepPoolKey {
+			continue
+		}
+		s.mu.Lock()
+		if s.state == sessIdle && !s.closing {
+			idle = append(idle, idleItem{pk: pk, s: s, last: s.lastActivity})
+		}
+		s.mu.Unlock()
+	}
+	var toClose []*piPersistentSession
+	for len(idle) > limit {
+		oldestIdx := 0
+		for i := 1; i < len(idle); i++ {
+			if idle[i].last.Before(idle[oldestIdx].last) {
+				oldestIdx = i
+			}
+		}
+		victim := idle[oldestIdx]
+		idle = append(idle[:oldestIdx], idle[oldestIdx+1:]...)
+		victim.s.mu.Lock()
+		if victim.s.state == sessIdle && !victim.s.closing {
+			if victim.s.reapTimer != nil {
+				victim.s.reapTimer.Stop()
+				victim.s.reapTimer = nil
+			}
+			victim.s.mu.Unlock()
+			delete(b.sessions, victim.pk)
+			toClose = append(toClose, victim.s)
+		} else {
+			victim.s.mu.Unlock()
+		}
+	}
+	b.sessMu.Unlock()
+	for _, s := range toClose {
+		s.closeAsync()
 	}
 }
 
