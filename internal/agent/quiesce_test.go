@@ -119,3 +119,67 @@ func TestWaitAllChatsIdle_DrainsBusy(t *testing.T) {
 		t.Fatal("WaitAllChatsIdle did not return after drain")
 	}
 }
+
+// TestQuiescingAllowDuringRestart: operator-confirmed sends may pass the
+// quiescing gate while a restart is still draining (extending the drain), but
+// once WaitAllChatsIdle seals shutdownLocked no further turns are admitted.
+func TestQuiescingAllowDuringRestart(t *testing.T) {
+	m := &Manager{
+		busy: map[string]busyEntry{
+			"ag_existing": {cancel: func() {}, source: BusySourceUser},
+		},
+	}
+	m.SetQuiescing(true)
+
+	// Unconfirmed caller is refused.
+	if err := m.acquirePreparingWithCtx(context.Background(), "ag_other"); err == nil {
+		t.Fatal("unconfirmed acquirePreparingWithCtx succeeded while quiescing")
+	}
+
+	// Operator-confirmed caller passes while draining and holds a preparing slot.
+	confirmCtx := WithAllowDuringRestart(context.Background())
+	release, err := m.BeginPendingTurn(confirmCtx, "ag_other")
+	if err != nil {
+		t.Fatalf("confirmed BeginPendingTurn failed while draining: %v", err)
+	}
+
+	// WaitAllChatsIdle starts; even after ag_existing clears, ag_other's
+	// pending turn must keep the drain waiting.
+	drained := make(chan error, 1)
+	waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go func() { drained <- m.WaitAllChatsIdle(waitCtx) }()
+
+	m.clearBusy("ag_existing")
+	select {
+	case err := <-drained:
+		t.Fatalf("WaitAllChatsIdle finished before confirmed turn released: %v", err)
+	case <-time.After(180 * time.Millisecond):
+	}
+
+	// Releasing the confirmed turn allows WaitAllChatsIdle to complete and seal.
+	release()
+	select {
+	case err := <-drained:
+		if err != nil {
+			t.Fatalf("WaitAllChatsIdle: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("WaitAllChatsIdle did not finish after confirmed turn released")
+	}
+
+	if !m.IsShutdownLocked() {
+		t.Fatal("expected IsShutdownLocked() == true after quiescing drain")
+	}
+
+	// After final shutdown seal, even confirmed sends must be refused.
+	if _, err := m.BeginPendingTurn(confirmCtx, "ag_other"); err == nil {
+		t.Fatal("confirmed BeginPendingTurn succeeded after shutdownLocked")
+	}
+
+	// Lifting quiesce (e.g. abort/reset in tests) clears shutdownLocked too.
+	m.SetQuiescing(false)
+	if m.IsShutdownLocked() {
+		t.Fatal("expected IsShutdownLocked() == false after SetQuiescing(false)")
+	}
+}

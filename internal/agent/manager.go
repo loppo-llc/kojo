@@ -183,8 +183,15 @@ type Manager struct {
 	// restart orchestration (POST /api/v1/system/restart) so
 	// WaitAllChatsIdle's drain cannot race a fresh turn starting
 	// between the idle observation and the process re-exec.
-	// Guarded by busyMu.
-	quiescing bool
+	//
+	// shutdownLocked is promoted atomically by WaitAllChatsIdle once every
+	// in-flight activity has drained; unlike quiescing (which allows
+	// operator-confirmed sends via WithAllowDuringRestart to extend the
+	// drain), shutdownLocked blocks every caller unconditionally so no
+	// turn can slip in during process shutdown/re-exec.
+	// Both are guarded by busyMu.
+	quiescing      bool
+	shutdownLocked bool
 
 	// notifying counts in-flight unsolicited background-turn goroutines
 	// (handleBackgroundTurn) per agent. An unsolicited turn registers busy
@@ -2329,7 +2336,7 @@ func (m *Manager) Chat(ctx context.Context, agentID string, userMessage string, 
 	// WaitChatIdle observes the counter so a race between
 	// "switching pre-check passed" and "prepareChat finished"
 	// can't slip a disk write past the snapshot.
-	if err := m.acquirePreparing(agentID); err != nil {
+	if err := m.acquirePreparingWithCtx(ctx, agentID); err != nil {
 		return nil, err
 	}
 	prepReleased := false
@@ -2705,7 +2712,7 @@ func (m *Manager) chatOneShot(ctx context.Context, agentID string, userMessage s
 	// acquirePreparing: see Chat() for the contract — gates
 	// switching AND increments the preparing counter so Step
 	// -1's WaitChatIdle observes the in-flight prepareChat.
-	if err := m.acquirePreparing(agentID); err != nil {
+	if err := m.acquirePreparingWithCtx(ctx, agentID); err != nil {
 		return nil, err
 	}
 	defer m.releasePreparing(agentID)

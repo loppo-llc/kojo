@@ -274,8 +274,9 @@ func (s *Server) handlePostThreadMessage(w http.ResponseWriter, r *http.Request)
 	}
 	id := r.PathValue("id")
 	var req struct {
-		Content     string                    `json:"content"`
-		Attachments []agent.MessageAttachment `json:"attachments,omitempty"`
+		Content            string                    `json:"content"`
+		Attachments        []agent.MessageAttachment `json:"attachments,omitempty"`
+		AllowDuringRestart bool                      `json:"allowDuringRestart,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request body")
@@ -286,10 +287,15 @@ func (s *Server) handlePostThreadMessage(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "bad_request", "content or attachments required")
 		return
 	}
-	msg, err := s.threads.PostUserMessage(r.Context(), id, req.Content, cleanAtts)
+	postCtx := restartSendCtx(r.Context(), r, req.AllowDuringRestart)
+	msg, err := s.threads.PostUserMessage(postCtx, id, req.Content, cleanAtts)
 	if err != nil {
 		if errors.Is(err, agent.ErrThreadNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		if errors.Is(err, agent.ErrQuiescing) {
+			s.writeQuiesceError(w, err)
 			return
 		}
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -304,7 +310,8 @@ func (s *Server) handleSteerThread(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	var req struct {
-		Content string `json:"content"`
+		Content            string `json:"content"`
+		AllowDuringRestart bool   `json:"allowDuringRestart,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request body")
@@ -314,9 +321,12 @@ func (s *Server) handleSteerThread(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "content is required")
 		return
 	}
-	msg, err := s.threads.Steer(r.Context(), id, req.Content)
+	steerCtx := restartSendCtx(r.Context(), r, req.AllowDuringRestart)
+	msg, err := s.threads.Steer(steerCtx, id, req.Content)
 	if err != nil {
 		switch {
+		case errors.Is(err, agent.ErrQuiescing):
+			s.writeQuiesceError(w, err)
 		case errors.Is(err, agent.ErrThreadNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 		case errors.Is(err, agent.ErrAgentNotBusy):

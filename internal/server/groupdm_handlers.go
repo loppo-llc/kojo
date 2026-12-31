@@ -550,8 +550,9 @@ func (s *Server) handlePostGroupMessage(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handlePostGroupUserMessage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
-		Content     string                    `json:"content"`
-		Attachments []agent.MessageAttachment `json:"attachments,omitempty"`
+		Content            string                    `json:"content"`
+		Attachments        []agent.MessageAttachment `json:"attachments,omitempty"`
+		AllowDuringRestart bool                      `json:"allowDuringRestart,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request body")
@@ -570,8 +571,13 @@ func (s *Server) handlePostGroupUserMessage(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "bad_request", "content or attachments required")
 		return
 	}
-	msg, err := s.groupdms.PostUserMessage(r.Context(), id, req.Content, cleanAtts, true)
+	postCtx := restartSendCtx(r.Context(), r, req.AllowDuringRestart)
+	msg, err := s.groupdms.PostUserMessage(postCtx, id, req.Content, cleanAtts, true)
 	if err != nil {
+		if errors.Is(err, agent.ErrQuiescing) {
+			s.writeQuiesceError(w, err)
+			return
+		}
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}

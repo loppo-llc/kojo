@@ -46,6 +46,17 @@ import {
 } from "./chatEventReducer";
 
 import { GoalControls } from "../GoalControls";
+import { RestartSendConfirmDialog } from "../ui/RestartSendConfirmDialog";
+import { isServerRestartingError } from "../../lib/restartError";
+
+type PendingRestartSend = {
+  kind: "message" | "steer" | "offline";
+  text: string;
+  files: AgentMessageAttachment[];
+  command?: string;
+  preserveDraft: boolean;
+  pendingId?: string;
+};
 
 const PAGE_SIZE = 30;
 
@@ -189,6 +200,8 @@ export function AgentChat() {
     // would stick).
     setMessages([]);
     setHasMore(false);
+    setRestartConfirm(null);
+    pendingWsSendRef.current = null;
     agentApi.get(id).then(setAgent).catch(() => navigateRef.current("/"));
     // Hydrate the rate-limit badge from the persisted snapshot; live updates
     // then arrive over the WS as "rate_limit" events.
@@ -356,6 +369,8 @@ export function AgentChat() {
   const [queuedMsgs, setQueuedMsgs] = useState<QueuedAgentMessage[]>([]);
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
   const [queueError, setQueueError] = useState<string | null>(null);
+  const [restartConfirm, setRestartConfirm] = useState<PendingRestartSend | null>(null);
+  const pendingWsSendRef = useRef<PendingRestartSend | null>(null);
   // Generation guard for queue GETs (same pattern as refetchSeqRef):
   // bumped on agent change and after every local mutation (cancel) so
   // a slow in-flight list response can't resurrect a cancelled row or
@@ -487,10 +502,12 @@ export function AgentChat() {
           }
           break;
         case "text":
+          pendingWsSendRef.current = null;
           liveStreamTextRef.current += event.delta ?? "";
           setStreamText((prev) => prev + (event.delta ?? ""));
           break;
         case "thinking":
+          pendingWsSendRef.current = null;
           liveStreamThinkingRef.current += event.delta ?? "";
           setStreamThinking((prev) => prev + (event.delta ?? ""));
           break;
@@ -548,6 +565,7 @@ export function AgentChat() {
           break;
         }
         case "done": {
+          pendingWsSendRef.current = null;
           const abortedId = abortedIdRef.current;
           abortedIdRef.current = null;
 
@@ -605,6 +623,16 @@ export function AgentChat() {
         }
         case "error": {
           abortedIdRef.current = null; // Clear on every terminal path
+          const pendingSend = pendingWsSendRef.current;
+          pendingWsSendRef.current = null;
+          if (event.errorCode === "server_restarting" && pendingSend) {
+            if (pendingSend.pendingId) {
+              setMessages((prev) => prev.filter((m) => m.id !== pendingSend.pendingId));
+            }
+            resetStream();
+            setRestartConfirm(pendingSend);
+            break;
+          }
           const errorContent = t("chat.errorPrefix", { msg: event.errorMessage || t("chat.errorGeneric") });
           setMessages((prev) =>
             appendSystemErrorIfNew(prev, errorContent, Date.now, localRFC3339),
@@ -717,7 +745,7 @@ export function AgentChat() {
   // backend "unsupported", a busy agent, quiescing, or a server error) — never
   // the common race — so the recovery just restores the text without the old
   // deferred WS-terminal fallback machinery.
-  const handleSteer = (text: string, preserveDraft = false) => {
+  const handleSteer = (text: string, preserveDraft = false, allowDuringRestart = false) => {
     if (!id) return;
     const pendingId = "pending_" + Date.now();
     setMessages((prev) => [...prev, {
@@ -730,7 +758,10 @@ export function AgentChat() {
     if (textareaRef.current) textareaRef.current.style.height = "auto";
 
     const sentForId = id;
-    agentApi.steerAgent(id, text).then((r) => {
+    const steerReq = allowDuringRestart
+      ? agentApi.steerAgent(id, text, true)
+      : agentApi.steerAgent(id, text);
+    steerReq.then((r) => {
       if (r?.mode === "fallback_turn") {
         // The turn had just ended: the server started a fresh turn with this
         // text. Reflect the new streaming turn (its events arrive over the
@@ -746,6 +777,11 @@ export function AgentChat() {
       // mode === "steer": injected into the running turn; nothing to do, the
       // turn keeps streaming and the bubble stays.
     }).catch((e) => {
+      if (isServerRestartingError(e) && sentForId === idRef.current) {
+        setMessages((prev) => prev.filter((m) => m.id !== pendingId));
+        setRestartConfirm({ kind: "steer", text, files: [], preserveDraft });
+        return;
+      }
       const errorMessage = e instanceof Error ? e.message : String(e);
       if (/^502:.*delivery_uncertain/.test(errorMessage)) {
         if (sentForId !== idRef.current) return;
@@ -777,18 +813,25 @@ export function AgentChat() {
     });
   };
 
-  const handleSend = (command?: string) => {
-    const text = command ?? (goalMode && !streaming && input.trim() ? "!goal " + (goalBudget ? "--tokens " + goalBudget + " " : "") + input.trim() : input.trim());
-    const files = command === undefined ? pendingFiles : [];
+  const handleSend = (
+    command?: string,
+    allowDuringRestart = false,
+    overridePayload?: { text: string; files: AgentMessageAttachment[]; preserveDraft?: boolean },
+  ) => {
+    const preserveDraft = overridePayload?.preserveDraft ?? (command !== undefined);
+    const text =
+      overridePayload?.text ??
+      (command ?? (goalMode && !streaming && input.trim() ? "!goal " + (goalBudget ? "--tokens " + goalBudget + " " : "") + input.trim() : input.trim()));
+    const files = overridePayload?.files ?? (command === undefined ? pendingFiles : []);
     if (streaming) {
-      if (text) handleSteer(text, command !== undefined);
+      if (text) handleSteer(text, preserveDraft, allowDuringRestart);
       return;
     }
     // Files still uploading would miss this message (they land in
     // pendingFiles afterwards). SendButton shows a spinner meanwhile; this
     // also covers the Enter-key path. Steer above is text-only, so it isn't
     // gated.
-    if (uploading && command === undefined) return;
+    if (uploading && !overridePayload && command === undefined) return;
     // Holder peer offline → the WS frame would dead-end at the Hub
     // proxy. Route through the queue-and-forward HTTP endpoint instead:
     // the server delivers immediately if it can, or queues the message
@@ -812,10 +855,13 @@ export function AgentChat() {
       queueSendTokenRef.current = token;
       // Clear the draft up-front (same optimistic UX as the online
       // path) so a slow response can't wipe text typed in the interim.
-      if (command === undefined) setInput("");
+      if (!preserveDraft) setInput("");
       if (textareaRef.current) textareaRef.current.style.height = "auto";
       const sentForId = id;
-      agentApi.postAgentMessage(id, text).then((r) => {
+      const postReq = allowDuringRestart
+        ? agentApi.postAgentMessage(id, text, true)
+        : agentApi.postAgentMessage(id, text);
+      postReq.then((r) => {
         // Release only our own guard — a newer send owns the slot now.
         if (queueSendTokenRef.current === token) queueSendTokenRef.current = 0;
         // Route moved to another agent while the POST was in flight —
@@ -840,6 +886,10 @@ export function AgentChat() {
       }).catch((e: unknown) => {
         if (queueSendTokenRef.current === token) queueSendTokenRef.current = 0;
         if (sentForId !== idRef.current) return;
+        if (isServerRestartingError(e)) {
+          setRestartConfirm({ kind: "offline", text, files: [], command, preserveDraft });
+          return;
+        }
         const msg = errMsg(e);
         setQueueError(
           /queue_full/.test(msg)
@@ -848,7 +898,7 @@ export function AgentChat() {
         );
         // The draft was cleared optimistically — put the failed text
         // back so the user can retry, unless they typed something new.
-        if (command === undefined && !inputRef.current.trim()) setInput(text);
+        if (!preserveDraft && !inputRef.current.trim()) setInput(text);
       });
       return;
     }
@@ -856,29 +906,70 @@ export function AgentChat() {
     abortedIdRef.current = null; // Finalize any pending abort — synthetic message stays as-is
 
     // Add user message immediately
+    const pendingId = "pending_" + Date.now();
     const userMsg: AgentMessage = {
-      id: "pending_" + Date.now(),
+      id: pendingId,
       role: "user",
       content: text,
       attachments: files.length > 0 ? files : undefined,
       timestamp: localRFC3339(),
     };
     setMessages((prev) => [...prev, userMsg]);
-    if (command === undefined) setInput("");
+    if (!preserveDraft) setInput("");
     setStreaming(true);
     setStreamText("");
     setStreamThinking("");
     setStreamTools([]);
     setStreamStatus("thinking");
     setStreamStartTime(Date.now());
-    sendMessage(text, files.length > 0 ? files : undefined);
-    if (command === undefined) setGoalMode(false);
-    if (command === undefined) setPendingFiles([]);
+    pendingWsSendRef.current = {
+      kind: "message",
+      text,
+      files,
+      command,
+      preserveDraft,
+      pendingId,
+    };
+    if (allowDuringRestart) {
+      sendMessage(text, files.length > 0 ? files : undefined, true);
+    } else {
+      sendMessage(text, files.length > 0 ? files : undefined);
+    }
+    if (!preserveDraft) setGoalMode(false);
+    if (!preserveDraft && !overridePayload) setPendingFiles([]);
     setUploadError(null);
 
     // Reset textarea height
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
+    }
+  };
+
+  const handleRestartConfirm = () => {
+    const item = restartConfirm;
+    setRestartConfirm(null);
+    if (!item) return;
+    if (item.kind === "steer") {
+      handleSteer(item.text, item.preserveDraft, true);
+      return;
+    }
+    handleSend(item.command, true, {
+      text: item.text,
+      files: item.files,
+      preserveDraft: item.preserveDraft,
+    });
+  };
+
+  const handleRestartCancel = () => {
+    const item = restartConfirm;
+    setRestartConfirm(null);
+    if (!item || item.preserveDraft) return;
+    if (item.text) {
+      const cur = textareaRef.current?.value ?? inputRef.current;
+      setInput(cur ? cur + "\n" + item.text : item.text);
+    }
+    if (item.files.length > 0) {
+      setPendingFiles((prev) => [...item.files, ...prev]);
     }
   };
 
@@ -1515,6 +1606,11 @@ export function AgentChat() {
         </div>
         </div>
       </div>
+      <RestartSendConfirmDialog
+        open={restartConfirm !== null}
+        onConfirm={handleRestartConfirm}
+        onCancel={handleRestartCancel}
+      />
     </div>
   );
 }

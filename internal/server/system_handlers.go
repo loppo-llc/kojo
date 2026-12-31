@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/loppo-llc/kojo/internal/agent"
 	"github.com/loppo-llc/kojo/internal/auth"
 )
 
@@ -449,4 +450,40 @@ func (s *Server) startRestartDrain(wakeID, wakeSessionKey string) {
 			}
 		}
 	}()
+}
+
+// restartSendCtxFromContext attaches WithAllowDuringRestart to base when the
+// caller explicitly confirmed sending during a restart drain AND holds Owner
+// authority. Agents and extensions can never bypass the restart gate.
+func restartSendCtxFromContext(base, authCtx context.Context, allowDuringRestart bool) context.Context {
+	if allowDuringRestart && auth.FromContext(authCtx).IsOwner() {
+		return agent.WithAllowDuringRestart(base)
+	}
+	return base
+}
+
+func restartSendCtx(base context.Context, r *http.Request, allowDuringRestart bool) context.Context {
+	return restartSendCtxFromContext(base, r.Context(), allowDuringRestart)
+}
+
+// isConfirmableRestartErr reports whether err is a restart-drain refusal that
+// the operator can override via a confirmation dialog (i.e. the daemon is still
+// draining and has not yet entered the final shutdown lock).
+func (s *Server) isConfirmableRestartErr(err error) bool {
+	if !errors.Is(err, agent.ErrQuiescing) {
+		return false
+	}
+	return s.agents == nil || !s.agents.IsShutdownLocked()
+}
+
+// writeQuiesceError writes a 409 response for ErrQuiescing. While the daemon
+// is still draining it emits code "server_restarting" so the Web UI can prompt
+// the operator to confirm sending; once final shutdown is locked it falls back
+// to plain "busy" so the UI does not offer a retry that cannot succeed.
+func (s *Server) writeQuiesceError(w http.ResponseWriter, err error) {
+	if s.isConfirmableRestartErr(err) {
+		writeError(w, http.StatusConflict, "server_restarting", "server is restarting")
+		return
+	}
+	writeError(w, http.StatusConflict, "busy", "server is restarting")
 }

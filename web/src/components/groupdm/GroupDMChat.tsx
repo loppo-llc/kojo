@@ -37,6 +37,8 @@ import { AttachmentList, MessageContent } from "../agent/ChatMessage";
 import { useT } from "../../lib/i18n";
 import { ExternalMembersMenu } from "./ExternalMembersMenu";
 import { isExternalId } from "../../lib/externalAgentApi";
+import { RestartSendConfirmDialog } from "../ui/RestartSendConfirmDialog";
+import { isServerRestartingError } from "../../lib/restartError";
 
 const PAGE_SIZE = 50;
 
@@ -93,6 +95,7 @@ export function GroupDMChat() {
   const { input, setInput, clearDraft } = useDraftInput("groupdm-draft", id);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [restartConfirm, setRestartConfirm] = useState(false);
   const { textareaRef, resize: handleTextareaInput } = useAutoGrowTextarea(input);
   const [enterSends] = useEnterSends();
   const pollGenerationRef = useRef(0);
@@ -237,18 +240,25 @@ export function GroupDMChat() {
     return () => clearInterval(interval);
   }, [id, notFound]);
 
-  const handleSend = useCallback(async () => {
+  const handleSend = useCallback(async (allowDuringRestart = false) => {
     const files = pendingFiles;
     const text = input.trim();
     if ((!text && files.length === 0) || sending || uploading || !id) return;
     setSending(true);
     setSendError(null);
     try {
-      const sent = await groupdmApi.postUserMessage(
-        id,
-        text,
-        files.length > 0 ? files : undefined,
-      );
+      const sent = allowDuringRestart
+        ? await groupdmApi.postUserMessage(
+            id,
+            text,
+            files.length > 0 ? files : undefined,
+            true,
+          )
+        : await groupdmApi.postUserMessage(
+            id,
+            text,
+            files.length > 0 ? files : undefined,
+          );
       clearDraft();
       setPendingFiles([]);
       setUploadError(null);
@@ -279,6 +289,10 @@ export function GroupDMChat() {
           .catch(() => {});
       }, 400);
     } catch (e) {
+      if (isServerRestartingError(e)) {
+        setRestartConfirm(true);
+        return;
+      }
       setSendError(e instanceof Error ? e.message : t("gdm.sendFailed"));
     } finally {
       setSending(false);
@@ -689,6 +703,15 @@ export function GroupDMChat() {
       </div>
 
       {/* Clear history confirmation dialog */}
+      <RestartSendConfirmDialog
+        open={restartConfirm}
+        busy={sending}
+        onConfirm={() => {
+          setRestartConfirm(false);
+          void handleSend(true);
+        }}
+        onCancel={() => setRestartConfirm(false)}
+      />
       {showClearDialog && (
         <div
           ref={clearDialogRef}

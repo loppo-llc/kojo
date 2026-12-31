@@ -35,6 +35,8 @@ import { agentApi } from "../../lib/agentApi";
 import { estimateTurnCost } from "../../lib/pricing";
 import { useT } from "../../lib/i18n";
 import { GoalControls } from "../GoalControls";
+import { RestartSendConfirmDialog } from "../ui/RestartSendConfirmDialog";
+import { isServerRestartingError } from "../../lib/restartError";
 
 const PAGE_SIZE = 50;
 
@@ -102,6 +104,7 @@ export function ThreadChat() {
 
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [restartConfirm, setRestartConfirm] = useState<{ command?: string } | null>(null);
   const { textareaRef, resize: handleTextareaInput } = useAutoGrowTextarea(input);
   const [enterSends] = useEnterSends();
   const pollGenerationRef = useRef(0);
@@ -393,7 +396,7 @@ export function ThreadChat() {
   }, [id, awaitingReply, pendingThreadHead]);
 
   const handleSend = useCallback(
-    async (command?: string) => {
+    async (command?: string, allowDuringRestart = false) => {
       const files = command === undefined ? pendingFiles : [];
       const text =
         command ??
@@ -410,7 +413,9 @@ export function ThreadChat() {
       try {
         if (awaitingReply && !isDraft && id && files.length === 0) {
           try {
-            const sent = await threadApi.steer(id, text);
+            const sent = allowDuringRestart
+              ? await threadApi.steer(id, text, true)
+              : await threadApi.steer(id, text);
             if (command === undefined) clearDraft();
             if (command === undefined) setPendingFiles([]);
             setUploadError(null);
@@ -423,6 +428,10 @@ export function ThreadChat() {
             });
             return;
           } catch (e) {
+            if (isServerRestartingError(e)) {
+              setRestartConfirm({ command });
+              return;
+            }
             const message = e instanceof Error ? e.message : String(e);
             if (/^502:.*delivery_uncertain/.test(message)) {
               if (command === undefined) clearDraft();
@@ -451,11 +460,18 @@ export function ThreadChat() {
           }
           targetId = threadId;
         }
-        const sent = await threadApi.sendMessage(
-          targetId!,
-          text,
-          files.length > 0 ? files : undefined,
-        );
+        const sent = allowDuringRestart
+          ? await threadApi.sendMessage(
+              targetId!,
+              text,
+              files.length > 0 ? files : undefined,
+              true,
+            )
+          : await threadApi.sendMessage(
+              targetId!,
+              text,
+              files.length > 0 ? files : undefined,
+            );
         if (command === undefined) clearDraft();
         if (command === undefined) setPendingFiles([]);
         setUploadError(null);
@@ -475,6 +491,10 @@ export function ThreadChat() {
           return [...prev, sent];
         });
       } catch (e) {
+        if (isServerRestartingError(e)) {
+          setRestartConfirm({ command });
+          return;
+        }
         setSendError(e instanceof Error ? e.message : t("gdm.sendFailed"));
       } finally {
         setSending(false);
@@ -773,6 +793,16 @@ export function ThreadChat() {
       </div>
 
       {/* Archive confirmation dialog */}
+      <RestartSendConfirmDialog
+        open={restartConfirm !== null}
+        busy={sending}
+        onConfirm={() => {
+          const cmd = restartConfirm?.command;
+          setRestartConfirm(null);
+          void handleSend(cmd, true);
+        }}
+        onCancel={() => setRestartConfirm(null)}
+      />
       {showArchiveDialog && (
         <div
           ref={archiveDialogRef}

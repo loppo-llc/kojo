@@ -39,7 +39,8 @@ const handoffQueueMaxBody = 1 << 20
 
 // postAgentMessageRequest is the wire shape of POST /agents/{id}/messages.
 type postAgentMessageRequest struct {
-	Content string `json:"content"`
+	Content            string `json:"content"`
+	AllowDuringRestart bool   `json:"allowDuringRestart,omitempty"`
 }
 
 // extensionNotice labels text an extension posts into the main chat
@@ -91,7 +92,13 @@ func (s *Server) handlePostAgentMessage(w http.ResponseWriter, r *http.Request) 
 		role = "system"
 		source = []agent.BusySource{agent.BusySourceNotification}
 	}
-	events, err := s.agents.Chat(context.Background(), id, content, role, nil, source...)
+	chatCtx := restartSendCtx(context.Background(), r, req.AllowDuringRestart)
+	events, err := s.agents.Chat(chatCtx, id, content, role, nil, source...)
+	if errors.Is(err, agent.ErrQuiescing) {
+		w.Header().Set("X-Kojo-No-Idempotency-Cache", "1")
+		s.writeQuiesceError(w, err)
+		return
+	}
 	if errors.Is(err, agent.ErrAgentBusy) {
 		w.Header().Set("X-Kojo-No-Idempotency-Cache", "1")
 		writeError(w, http.StatusConflict, "busy", "agent is busy")

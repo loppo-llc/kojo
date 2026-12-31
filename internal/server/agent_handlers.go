@@ -1938,7 +1938,8 @@ func (s *Server) handleSteerAgent(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
 	var body struct {
-		Content string `json:"content"`
+		Content            string `json:"content"`
+		AllowDuringRestart bool   `json:"allowDuringRestart,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request body")
@@ -1949,14 +1950,15 @@ func (s *Server) handleSteerAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mode, err := s.agents.Steer(r.Context(), id, body.Content)
+	steerCtx := restartSendCtx(r.Context(), r, body.AllowDuringRestart)
+	mode, err := s.agents.Steer(steerCtx, id, body.Content)
 	if err != nil {
 		switch {
 		// ErrQuiescing wraps ErrAgentBusy — test it first so a restart drain
-		// surfaces as a plain busy 409 (mirroring the Chat admission paths)
+		// surfaces as a 409 (with error="server_restarting" while confirmable)
 		// rather than falling through to 500.
 		case errors.Is(err, agent.ErrQuiescing):
-			writeError(w, http.StatusConflict, "busy", "server is restarting")
+			s.writeQuiesceError(w, err)
 		case errors.Is(err, agent.ErrAgentNotBusy):
 			writeError(w, http.StatusConflict, "not_busy", "agent has no turn in progress")
 		case errors.Is(err, agent.ErrSteerUnsupported):

@@ -506,6 +506,7 @@ export interface ChatEvent {
   toolOutput?: string;
   message?: AgentMessage;
   attachments?: AgentMessageAttachment[]; // streamed kojo-attach files
+  errorCode?: string;
   errorMessage?: string;
   // Set on "user_question" events: the control_request id echoed back to the
   // answer endpoint, and the raw AskUserQuestion questions payload.
@@ -898,8 +899,11 @@ export const agentApi = {
   // offline: the server either delivers immediately (queued:false) or
   // enqueues for delivery on reconnect (queued:true). 429 queue_full
   // propagates as a thrown Error.
-  postAgentMessage: (agentId: string, content: string) =>
-    post<PostAgentMessageResult>(`/api/v1/agents/${agentId}/messages`, { content }),
+  postAgentMessage: (agentId: string, content: string, allowDuringRestart?: boolean) =>
+    post<PostAgentMessageResult>(`/api/v1/agents/${agentId}/messages`, {
+      content,
+      ...(allowDuringRestart ? { allowDuringRestart: true } : {}),
+    }),
 
   // steerAgent injects an additional user message into the agent's
   // currently running turn. On success mode is "steer" (merged into the
@@ -908,8 +912,11 @@ export const agentApi = {
   // its reply streams back over the agent WS). Rejects with an Error whose
   // message starts with "409:" for a non-steerable backend ("unsupported") or
   // a busy agent — callers should restore the text rather than drop it.
-  steerAgent: (agentId: string, content: string) =>
-    post<{ ok: boolean; mode?: string }>(`/api/v1/agents/${agentId}/steer`, { content }),
+  steerAgent: (agentId: string, content: string, allowDuringRestart?: boolean) =>
+    post<{ ok: boolean; mode?: string }>(`/api/v1/agents/${agentId}/steer`, {
+      content,
+      ...(allowDuringRestart ? { allowDuringRestart: true } : {}),
+    }),
 
   // answerQuestion resolves a pending interactive AskUserQuestion on the
   // agent's running turn. Pass answers (question → chosen answer) to allow, or

@@ -299,7 +299,7 @@ func (m *ThreadManager) SpawnThread(ctx context.Context, agentID, title, marker 
 	turn, arrival := m.threadTurns.ReservePair(th.ID)
 	m.mu.Unlock()
 	go m.runThreadTurnPayloadLocked(agentID, th.ID, th.SessionKey, th.Name,
-		"[system message]\n"+prompt, "", "", nil, false, "", turn, arrival, nil)
+		"[system message]\n"+prompt, "", "", nil, false, "", turn, arrival, nil, false, nil)
 	return th, nil
 }
 

@@ -478,6 +478,18 @@ const messages = {
     ja: "ホストピアがオフライン — メッセージはキューに登録され @ {peer} の復帰時に配送する",
     en: "Holder peer is offline — message will be queued and delivered when @ {peer} reconnects",
   },
+  "chat.restartConfirmTitle": {
+    ja: "サーバーは再起動待ちです",
+    en: "Server restart pending",
+  },
+  "chat.restartConfirmBody": {
+    ja: "実行中の処理が終わるのを待って再起動しようとしています。このまま送信すると、このターンが完了するまで再起動が後ろ倒しになります。送信しますか？",
+    en: "The server is waiting for active turns to finish before restarting. Sending now will delay the restart until this turn finishes. Send anyway?",
+  },
+  "chat.restartConfirmSend": {
+    ja: "このまま送信",
+    en: "Send anyway",
+  },
 
   // ── GlobalSettings ──
   "gs.language": { ja: "言語", en: "Language" },

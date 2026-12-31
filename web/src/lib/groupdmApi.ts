@@ -170,10 +170,12 @@ export const groupdmApi = {
     groupId: string,
     content: string,
     attachments?: AgentMessageAttachment[],
+    allowDuringRestart?: boolean,
   ) =>
     post<GroupMessage>(`/api/v1/groupdms/${groupId}/user-messages`, {
       content,
       ...(attachments && attachments.length > 0 ? { attachments } : {}),
+      ...(allowDuringRestart ? { allowDuringRestart: true } : {}),
     }),
 
   forAgent: (agentId: string) =>

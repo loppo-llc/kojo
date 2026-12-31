@@ -269,3 +269,40 @@ describe("GroupDMChat active replying indicator", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 });
+
+describe("GroupDMChat restart-pending confirmation dialog", () => {
+  it("opens confirmation dialog on 409 server_restarting and resends with allowDuringRestart=true", async () => {
+    mocks.postUserMessage
+      .mockRejectedValueOnce(
+        new Error('409: {"error":{"code":"server_restarting","message":"server is restarting"}}'),
+      )
+      .mockResolvedValueOnce({
+        id: "m_ok",
+        agentId: "user",
+        agentName: "User",
+        content: "group drain send",
+        timestamp: "2026-06-15T00:00:05Z",
+      });
+
+    renderGroup();
+    const input = await screen.findByPlaceholderText(/Message/);
+    fireEvent.change(input, { target: { value: "group drain send" } });
+    fireEvent.click(screen.getByLabelText("Send"));
+
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("Server restart pending")).toBeInTheDocument();
+    expect(input).toHaveValue("group drain send");
+
+    fireEvent.click(screen.getByRole("button", { name: "Send anyway" }));
+
+    await waitFor(() =>
+      expect(mocks.postUserMessage).toHaveBeenLastCalledWith(
+        "g1",
+        "group drain send",
+        undefined,
+        true,
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+});

@@ -246,17 +246,27 @@ export function useAgentWebSocket({
 
   // Returns true when the frame was actually handed to an OPEN socket —
   // callers that MUST NOT silently drop text (steer fallbacks) check this.
-  const sendMessage = useCallback((content: string, attachments?: AgentMessageAttachment[]): boolean => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      const msg: Record<string, unknown> = { type: "message", content };
-      if (attachments && attachments.length > 0) {
-        msg.attachments = attachments;
+  const sendMessage = useCallback(
+    (
+      content: string,
+      attachments?: AgentMessageAttachment[],
+      allowDuringRestart?: boolean,
+    ): boolean => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        const msg: Record<string, unknown> = { type: "message", content };
+        if (attachments && attachments.length > 0) {
+          msg.attachments = attachments;
+        }
+        if (allowDuringRestart) {
+          msg.allowDuringRestart = true;
+        }
+        wsRef.current.send(JSON.stringify(msg));
+        return true;
       }
-      wsRef.current.send(JSON.stringify(msg));
-      return true;
-    }
-    return false;
-  }, []);
+      return false;
+    },
+    [],
+  );
 
   const abort = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {

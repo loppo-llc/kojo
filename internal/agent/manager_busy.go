@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/loppo-llc/kojo/internal/store"
@@ -162,11 +163,12 @@ func (m *Manager) Steer(ctx context.Context, agentID, text string) (string, erro
 	// Refuse a steer during a restart drain BEFORE persisting anything
 	// (mirrors acquirePreparing). A steer accepted mid-quiesce would reserve a
 	// row against a turn about to be aborted and never processed — surface the
-	// same ErrQuiescing the Chat path does.
+	// same ErrQuiescing the Chat path does, unless the operator explicitly
+	// confirmed sending during the drain (WithAllowDuringRestart).
 	m.busyMu.Lock()
-	quiescing := m.quiescing
+	blocked := m.quiesceBlocksLocked(ctx)
 	m.busyMu.Unlock()
-	if quiescing {
+	if blocked {
 		return "", ErrQuiescing
 	}
 
@@ -633,6 +635,97 @@ func (m *Manager) waitChatIdle(ctx context.Context, agentID string, skipBusy boo
 	}
 }
 
+type allowDuringRestartCtxKey struct{}
+
+// WithAllowDuringRestart marks ctx as an operator-confirmed send that may pass
+// the restart-drain quiesce gate while the daemon is still draining (extending
+// the drain until this turn completes). Automated callers must never set this.
+// Once WaitAllChatsIdle locks the daemon for final shutdown, even marked
+// contexts are refused.
+func WithAllowDuringRestart(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, allowDuringRestartCtxKey{}, true)
+}
+
+// AllowDuringRestartFromContext reports whether ctx carries an operator
+// confirmation to send during a restart drain.
+func AllowDuringRestartFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(allowDuringRestartCtxKey{}).(bool)
+	return v
+}
+
+// quiesceBlocksLocked reports whether the daemon-wide restart gate should
+// refuse a request carrying ctx. Caller holds busyMu.
+func (m *Manager) quiesceBlocksLocked(ctx context.Context) bool {
+	if m.shutdownLocked {
+		return true
+	}
+	if !m.quiescing {
+		return false
+	}
+	return !AllowDuringRestartFromContext(ctx)
+}
+
+// IsQuiescing reports whether a restart drain (or final shutdown lock) is active.
+func (m *Manager) IsQuiescing() bool {
+	if m == nil {
+		return false
+	}
+	m.busyMu.Lock()
+	defer m.busyMu.Unlock()
+	return m.quiescing || m.shutdownLocked
+}
+
+// IsShutdownLocked reports whether WaitAllChatsIdle has completed draining and
+// sealed the daemon for process shutdown/re-exec. Once true, no new turn can
+// be admitted even with WithAllowDuringRestart.
+func (m *Manager) IsShutdownLocked() bool {
+	if m == nil {
+		return false
+	}
+	m.busyMu.Lock()
+	defer m.busyMu.Unlock()
+	return m.shutdownLocked
+}
+
+// CheckRestartGate returns ErrQuiescing if the restart gate blocks ctx.
+func (m *Manager) CheckRestartGate(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
+	m.busyMu.Lock()
+	blocked := m.quiesceBlocksLocked(ctx)
+	m.busyMu.Unlock()
+	if blocked {
+		return ErrQuiescing
+	}
+	return nil
+}
+
+// BeginPendingTurn atomically checks the restart gate and reserves a preparing
+// slot for agentID so WaitAllChatsIdle cannot observe idle between accepting
+// an async user post (thread / group DM) and its worker entering ChatOneShot.
+// The returned release function is idempotent and must always be called.
+func (m *Manager) BeginPendingTurn(ctx context.Context, agentID string) (func(), error) {
+	if m == nil {
+		return func() {}, nil
+	}
+	if err := m.acquirePreparingWithCtx(ctx, agentID); err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.releasePreparing(agentID)
+		})
+	}, nil
+}
+
 // SetQuiescing flips the daemon-wide chat gate. When on,
 // acquirePreparing refuses every new Chat / ChatOneShot with
 // ErrAgentBusy ("server restart in progress") for ALL agents.
@@ -643,6 +736,9 @@ func (m *Manager) SetQuiescing(on bool) {
 	m.busyMu.Lock()
 	lifted := m.quiescing && !on
 	m.quiescing = on
+	if !on {
+		m.shutdownLocked = false
+	}
 	m.busyMu.Unlock()
 	if lifted {
 		// The restart was aborted: nothing will consume what it deferred.
@@ -749,35 +845,56 @@ func (m *Manager) DrainBlockers() []string {
 // does next (the restart path re-execs the process).
 func (m *Manager) WaitAllChatsIdle(ctx context.Context) error {
 	lastLog := time.Now()
-	for {
+	checkIdle := func() bool {
 		m.busyMu.Lock()
 		idle := len(m.busy) == 0 && len(m.preparing) == 0 &&
 			len(m.editing) == 0 && len(m.resetting) == 0 &&
 			len(m.mutating) == 0 && len(m.switching) == 0 &&
 			len(m.notifying) == 0
 		m.busyMu.Unlock()
-		if idle {
-			m.oneShotCancelsMu.Lock()
-			for _, set := range m.oneShotCancels {
-				if len(set) > 0 {
-					idle = false
-					break
-				}
-			}
-			m.oneShotCancelsMu.Unlock()
+		if !idle {
+			return false
 		}
-		if idle {
-			m.mu.Lock()
-			for _, on := range m.profileGen {
-				if on {
-					idle = false
-					break
-				}
+		m.oneShotCancelsMu.Lock()
+		for _, set := range m.oneShotCancels {
+			if len(set) > 0 {
+				idle = false
+				break
 			}
-			m.mu.Unlock()
 		}
-		if idle {
-			return nil
+		m.oneShotCancelsMu.Unlock()
+		if !idle {
+			return false
+		}
+		m.mu.Lock()
+		for _, on := range m.profileGen {
+			if on {
+				idle = false
+				break
+			}
+		}
+		m.mu.Unlock()
+		return idle
+	}
+	for {
+		if checkIdle() {
+			// When quiescing for a restart, seal shutdownLocked BEFORE
+			// returning so an operator-confirmed WithAllowDuringRestart send
+			// cannot race between this idle check and process re-exec.
+			// Re-verify all counters under the seal; if anything entered in
+			// the brief gap, lift the seal and keep waiting.
+			m.busyMu.Lock()
+			wasQuiescing := m.quiescing
+			if wasQuiescing {
+				m.shutdownLocked = true
+			}
+			m.busyMu.Unlock()
+			if !wasQuiescing || checkIdle() {
+				return nil
+			}
+			m.busyMu.Lock()
+			m.shutdownLocked = false
+			m.busyMu.Unlock()
 		}
 		// Surface WHAT is still blocking the drain every 30s. Two 15-min
 		// restarts aborted silently because WaitAllChatsIdle reported
@@ -814,9 +931,13 @@ func (m *Manager) CancelOneShotsForAgent(agentID string, cause error) {
 // before any disk side effect. Pairs with releasePreparing in
 // defer / chat exit.
 func (m *Manager) acquirePreparing(agentID string) error {
+	return m.acquirePreparingWithCtx(context.Background(), agentID)
+}
+
+func (m *Manager) acquirePreparingWithCtx(ctx context.Context, agentID string) error {
 	m.busyMu.Lock()
 	defer m.busyMu.Unlock()
-	if m.quiescing {
+	if m.quiesceBlocksLocked(ctx) {
 		return ErrQuiescing
 	}
 	if m.switching != nil && m.switching[agentID] {

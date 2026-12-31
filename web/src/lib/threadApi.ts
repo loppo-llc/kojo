@@ -115,14 +115,19 @@ export const threadApi = {
     threadId: string,
     content: string,
     attachments?: AgentMessageAttachment[],
+    allowDuringRestart?: boolean,
   ) =>
     post<ThreadMessage>(`/api/v1/threads/${threadId}/messages`, {
       content,
       ...(attachments && attachments.length > 0 ? { attachments } : {}),
+      ...(allowDuringRestart ? { allowDuringRestart: true } : {}),
     }),
 
-  steer: (threadId: string, content: string) =>
-    post<ThreadMessage>(`/api/v1/threads/${threadId}/steer`, { content }),
+  steer: (threadId: string, content: string, allowDuringRestart?: boolean) =>
+    post<ThreadMessage>(`/api/v1/threads/${threadId}/steer`, {
+      content,
+      ...(allowDuringRestart ? { allowDuringRestart: true } : {}),
+    }),
 
   stop: (threadId: string) =>
     post<{ stopped: boolean }>(`/api/v1/threads/${threadId}/stop`, {}),

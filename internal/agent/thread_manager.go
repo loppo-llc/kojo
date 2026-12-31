@@ -533,10 +533,37 @@ func (m *ThreadManager) postUserMessage(ctx context.Context, threadID, content s
 	agentID := th.AgentID
 	threadName := th.Name
 	sessionKey := th.SessionKey
+	m.mu.Unlock()
+
+	// Gate against an active restart drain BEFORE persisting the message so
+	// unconfirmed sends never leave an orphan user row behind. For non-steer
+	// posts, hold a preparing slot until the async worker enters ChatOneShot so
+	// WaitAllChatsIdle cannot observe idle in the gap between return and launch.
+	releasePending := func() {}
+	if !isSteer && m.agentMgr != nil {
+		var gateErr error
+		releasePending, gateErr = m.agentMgr.BeginPendingTurn(ctx, agentID)
+		if gateErr != nil {
+			return nil, gateErr
+		}
+	}
+	allowDuringRestart := AllowDuringRestartFromContext(ctx)
+
+	m.mu.Lock()
+	th, err = m.liveThreadLocked(threadID)
+	if err != nil {
+		m.mu.Unlock()
+		releasePending()
+		return nil, err
+	}
+	agentID = th.AgentID
+	threadName = th.Name
+	sessionKey = th.SessionKey
 
 	msg := newThreadMessage(UserSenderID, UserSenderName, content, attachments)
 	if err := appendThreadMessage(threadID, msg); err != nil {
 		m.mu.Unlock()
+		releasePending()
 		return nil, fmt.Errorf("store message: %w", err)
 	}
 
@@ -553,13 +580,18 @@ func (m *ThreadManager) postUserMessage(ctx context.Context, threadID, content s
 	m.touchStore(threadID, updatedAt)
 
 	if !isSteer {
-		go m.runThreadTurnReserved(agentID, threadID, sessionKey, threadName, msg, turn, arrival)
+		go m.runThreadTurnReserved(agentID, threadID, sessionKey, threadName, msg, turn, arrival, allowDuringRestart, releasePending)
+	} else {
+		releasePending()
 	}
 	return msg, nil
 }
 
 // Steer injects an operator message into the currently running thread turn.
 func (m *ThreadManager) Steer(ctx context.Context, threadID, content string) (*ThreadMessage, error) {
+	if err := m.agentMgr.CheckRestartGate(ctx); err != nil {
+		return nil, err
+	}
 	active, _ := m.ThreadLive(threadID)
 	if !active {
 		return nil, ErrAgentNotBusy
@@ -835,9 +867,9 @@ func (m *ThreadManager) threadQueuedSnapshot(threadID string) map[string]struct{
 	return out
 }
 
-func (m *ThreadManager) runThreadTurnReserved(agentID, threadID, sessionKey, threadName string, msg *ThreadMessage, reservation, arrival *fifoReservation) {
+func (m *ThreadManager) runThreadTurnReserved(agentID, threadID, sessionKey, threadName string, msg *ThreadMessage, reservation, arrival *fifoReservation, allowDuringRestart bool, releasePending func()) {
 	m.runThreadTurnPayloadLocked(agentID, threadID, sessionKey, threadName,
-		m.renderThreadPayload(threadName, msg), msg.ID, msg.Content, msg.Attachments, false, "", reservation, arrival, nil)
+		m.renderThreadPayload(threadName, msg), msg.ID, msg.Content, msg.Attachments, false, "", reservation, arrival, nil, allowDuringRestart, releasePending)
 }
 
 type threadHandoffReservation struct {
@@ -883,7 +915,7 @@ func (r *threadHandoffReservation) Activate(ctx context.Context, prompt, expecte
 	r.activated = true
 	go r.manager.runThreadTurnPayloadLocked(r.agentID, r.threadID, r.sessionKey, r.threadName,
 		"[system message]\n"+prompt, "", "", nil, true, expectedHolder, r.reservation, nil,
-		append([]chathistory.HistoryMessage{}, history...))
+		append([]chathistory.HistoryMessage{}, history...), false, nil)
 	return nil
 }
 
@@ -897,7 +929,10 @@ func (r *threadHandoffReservation) Release() {
 	r.reservation.Release()
 }
 
-func (m *ThreadManager) runThreadTurnPayloadLocked(agentID, threadID, sessionKey, threadName, payload, historyBeforeID, firstUserMessage string, attachments []MessageAttachment, forceFresh bool, expectedHolder string, reservation, arrival *fifoReservation, presetHistory []chathistory.HistoryMessage) {
+func (m *ThreadManager) runThreadTurnPayloadLocked(agentID, threadID, sessionKey, threadName, payload, historyBeforeID, firstUserMessage string, attachments []MessageAttachment, forceFresh bool, expectedHolder string, reservation, arrival *fifoReservation, presetHistory []chathistory.HistoryMessage, allowDuringRestart bool, releasePending func()) {
+	if releasePending != nil {
+		defer releasePending()
+	}
 	reservation.Wait()
 	var arrivalReservation *threadHandoffReservation
 	if arrival != nil {
@@ -930,6 +965,9 @@ func (m *ThreadManager) runThreadTurnPayloadLocked(agentID, threadID, sessionKey
 
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
+	if allowDuringRestart {
+		ctx = WithAllowDuringRestart(ctx)
+	}
 
 	history := append([]chathistory.HistoryMessage(nil), presetHistory...)
 	if presetHistory == nil {
@@ -1009,6 +1047,9 @@ func (m *ThreadManager) runThreadTurnPayloadLocked(agentID, threadID, sessionKey
 		oneShotOpts.ResponseAttachmentMessageID = replyMessageID
 	}
 	events, err := oneShot(ctx, agentID, payload, oneShotOpts)
+	if releasePending != nil {
+		releasePending()
+	}
 	if err == nil && rewound {
 		m.clearThreadFreshSession(threadID)
 	}

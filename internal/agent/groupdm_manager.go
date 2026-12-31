@@ -114,6 +114,9 @@ type pendingMsg struct {
 	// hop is the relay depth of the buffered message; the recipient's
 	// notification-triggered turn posts at max(hop)+1.
 	hop int
+	// allowDuringRestart carries operator confirmation to run the recipient's
+	// response turn even while a restart drain is quiescing the daemon.
+	allowDuringRestart bool
 }
 
 // notifyState tracks cooldown, pending message buffer, and deferred-timer state
@@ -1201,6 +1204,11 @@ func clampMaxHops(v int) int {
 // posts: humans typing in the Web UI should not get 409s from the racing
 // chatter of agents replying around them.
 func (m *GroupDMManager) PostUserMessage(ctx context.Context, groupID, content string, attachments []MessageAttachment, notify bool) (*GroupMessage, error) {
+	if err := m.agentMgr.CheckRestartGate(ctx); err != nil {
+		return nil, err
+	}
+	allowDuringRestart := AllowDuringRestartFromContext(ctx)
+
 	m.mu.Lock()
 	g, err := m.liveGroupLocked(groupID)
 	if err != nil {
@@ -1215,10 +1223,36 @@ func (m *GroupDMManager) PostUserMessage(ctx context.Context, groupID, content s
 		memberIDs[i] = mem.AgentID
 	}
 
+	// Reserve pending-turn slots for local recipients before persisting when
+	// confirming through a restart drain, so WaitAllChatsIdle cannot seal
+	// shutdown between returning HTTP 200 and the notification goroutine
+	// entering ChatOneShot.
+	releases := make(map[string]func())
+	releaseAll := func() {
+		for _, fn := range releases {
+			fn()
+		}
+	}
+	if notify && allowDuringRestart && m.agentMgr != nil {
+		for _, r := range recipients {
+			if IsExternalID(r.AgentID) {
+				continue
+			}
+			rel, gateErr := m.agentMgr.BeginPendingTurn(ctx, r.AgentID)
+			if gateErr != nil {
+				m.mu.Unlock()
+				releaseAll()
+				return nil, gateErr
+			}
+			releases[r.AgentID] = rel
+		}
+	}
+
 	msg := newGroupMessage(UserSenderID, UserSenderName, content, attachments)
 	msg.Mentions = m.parseMentions(content, memberIDs)
 	if err := appendGroupMessage(groupID, msg, 0, false); err != nil {
 		m.mu.Unlock()
+		releaseAll()
 		return nil, fmt.Errorf("store message: %w", err)
 	}
 
@@ -1234,9 +1268,12 @@ func (m *GroupDMManager) PostUserMessage(ctx context.Context, groupID, content s
 			if IsExternalID(r.AgentID) {
 				continue
 			}
-			go m.notifyAgent(r.AgentID, groupID, groupName, msg, true,
-				containsMention(msg.Mentions, r.AgentID))
+			rel := releases[r.AgentID]
+			go m.notifyAgentWithOptions(r.AgentID, groupID, groupName, msg, true,
+				containsMention(msg.Mentions, r.AgentID), allowDuringRestart, rel)
 		}
+	} else {
+		releaseAll()
 	}
 
 	return msg, nil
@@ -1860,6 +1897,13 @@ func capPending(msgs []pendingMsg) []pendingMsg {
 // the window) but NOT the hop limit (enforced upstream in PostMessage) and
 // NOT mute.
 func (m *GroupDMManager) notifyAgent(agentID, groupID, groupName string, msg *GroupMessage, senderIsUser, mentioned bool) {
+	m.notifyAgentWithOptions(agentID, groupID, groupName, msg, senderIsUser, mentioned, false, nil)
+}
+
+func (m *GroupDMManager) notifyAgentWithOptions(agentID, groupID, groupName string, msg *GroupMessage, senderIsUser, mentioned, allowDuringRestart bool, releasePending func()) {
+	if releasePending != nil {
+		defer releasePending()
+	}
 	if msg == nil {
 		return
 	}
@@ -1915,14 +1959,15 @@ func (m *GroupDMManager) notifyAgent(agentID, groupID, groupName string, msg *Gr
 	ns.groupID = groupID
 	ns.groupName = groupName
 	ns.pendingMsgs = append(ns.pendingMsgs, pendingMsg{
-		id:               msg.ID,
-		sender:           msg.AgentName,
-		content:          msg.Content,
-		timestamp:        msg.Timestamp,
-		senderIsUser:     senderIsUser,
-		senderIsExternal: IsExternalID(msg.AgentID),
-		attachments:      msg.Attachments,
-		hop:              msg.Hop,
+		id:                 msg.ID,
+		sender:             msg.AgentName,
+		content:            msg.Content,
+		timestamp:          msg.Timestamp,
+		senderIsUser:       senderIsUser,
+		senderIsExternal:   IsExternalID(msg.AgentID),
+		attachments:        msg.Attachments,
+		hop:                msg.Hop,
+		allowDuringRestart: allowDuringRestart,
 	})
 	// Bound the pending buffer: if a recipient stays busy while posts pile
 	// up we drop the oldest entries rather than growing without limit. The
@@ -1930,11 +1975,12 @@ func (m *GroupDMManager) notifyAgent(agentID, groupID, groupName string, msg *Gr
 	ns.pendingMsgs = capPending(ns.pendingMsgs)
 
 	elapsed := time.Since(ns.lastSent)
-	// Mentions pierce the cooldown: fire the buffered batch immediately
-	// (cancelling any deferred timer) unless a delivery is already in
-	// flight — in that case mark pendingMentioned so the buffer flushes
-	// immediately once the in-flight turn completes.
-	if mentioned {
+	// Mentions (and operator-confirmed sends during a restart drain) pierce
+	// the cooldown: fire the buffered batch immediately (cancelling any
+	// deferred timer) unless a delivery is already in flight — in that case
+	// mark pendingMentioned so the buffer flushes immediately once the
+	// in-flight turn completes.
+	if mentioned || allowDuringRestart {
 		if ns.inFlight {
 			ns.pendingMentioned = true
 		} else {
@@ -1976,7 +2022,7 @@ func (m *GroupDMManager) notifyAgent(agentID, groupID, groupName string, msg *Gr
 	ns.pendingMsgs = nil
 	m.notifyMu.Unlock()
 
-	m.deliverNotification(key, gen, agentID, groupID, groupName, pending)
+	m.deliverNotificationWithRelease(key, gen, agentID, groupID, groupName, pending, releasePending)
 }
 
 // firePending is the timer callback that flushes any buffered messages for a
@@ -2332,6 +2378,13 @@ func (m *GroupDMManager) groupDMHistorySnapshot(groupID string, pending []pendin
 // the front of the buffer and a retry timer is armed. gen guards against state
 // that was cleaned up mid-delivery.
 func (m *GroupDMManager) deliverNotification(key string, gen uint64, agentID, groupID, groupName string, pending []pendingMsg) {
+	m.deliverNotificationWithRelease(key, gen, agentID, groupID, groupName, pending, nil)
+}
+
+func (m *GroupDMManager) deliverNotificationWithRelease(key string, gen uint64, agentID, groupID, groupName string, pending []pendingMsg, releasePending func()) {
+	if releasePending != nil {
+		defer releasePending()
+	}
 	// Serialize against lightweight system notifications targeting the same
 	// per-room backend session key so we never --resume concurrently.
 	res := m.sessionTurns.Reserve(key)
@@ -2387,6 +2440,12 @@ func (m *GroupDMManager) deliverNotification(key string, gen uint64, agentID, gr
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	for _, p := range pending {
+		if p.allowDuringRestart {
+			ctx = WithAllowDuringRestart(ctx)
+			break
+		}
+	}
 
 	// Publish the batch's relay depth (max hop of the messages being
 	// delivered) keyed by (groupID, agentID) so a PostMessage issued from
@@ -2409,6 +2468,9 @@ func (m *GroupDMManager) deliverNotification(key string, gen uint64, agentID, gr
 	m.beginActiveTurn(key)
 	defer m.endActiveTurn(key)
 	events, err := m.runOneShot(ctx, agentID, notification, opts)
+	if releasePending != nil {
+		releasePending()
+	}
 	if err != nil {
 		m.notifyMu.Lock()
 		ns := m.notify[key]

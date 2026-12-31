@@ -519,3 +519,42 @@ describe("ThreadChat rewind", () => {
     }
   });
 });
+
+describe("ThreadChat restart-pending confirmation dialog", () => {
+  it("prompts for confirmation instead of showing an error, and resends with allowDuringRestart=true", async () => {
+    mocks.sendMessage
+      .mockRejectedValueOnce(
+        new Error('409: {"error":{"code":"server_restarting","message":"server is restarting"}}'),
+      )
+      .mockResolvedValueOnce({
+        id: "m_ok",
+        agentId: "user",
+        agentName: "User",
+        content: "send during drain",
+        timestamp: "2026-06-15T00:00:05Z",
+      });
+
+    renderThread();
+    const input = await screen.findByPlaceholderText(/Message this thread/);
+    fireEvent.change(input, { target: { value: "send during drain" } });
+    fireEvent.click(screen.getByLabelText("Send"));
+
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("Server restart pending")).toBeInTheDocument();
+    // Draft stays intact until confirmed.
+    expect(input).toHaveValue("send during drain");
+
+    fireEvent.click(screen.getByRole("button", { name: "Send anyway" }));
+
+    await waitFor(() =>
+      expect(mocks.sendMessage).toHaveBeenLastCalledWith(
+        "th_1",
+        "send during drain",
+        undefined,
+        true,
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(input).toHaveValue("");
+  });
+});

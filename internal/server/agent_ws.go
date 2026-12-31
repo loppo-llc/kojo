@@ -48,9 +48,10 @@ func agentConnectedMsg(version string) map[string]any {
 
 // Agent WebSocket message types
 type agentWSClientMsg struct {
-	Type        string                    `json:"type"`                  // "message", "abort", "steer"
-	Content     string                    `json:"content"`               // for "message"/"steer" types
-	Attachments []agent.MessageAttachment `json:"attachments,omitempty"` // file attachments
+	Type               string                    `json:"type"`                         // "message", "abort", "steer"
+	Content            string                    `json:"content"`                      // for "message"/"steer" types
+	Attachments        []agent.MessageAttachment `json:"attachments,omitempty"`        // file attachments
+	AllowDuringRestart bool                      `json:"allowDuringRestart,omitempty"` // operator confirmed sending during restart drain
 }
 
 func (s *Server) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
@@ -319,13 +320,19 @@ func (s *Server) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 					})
 					continue
 				}
-				events, err := s.agents.Chat(turnCtx, agentID, msg.Content, "user", validatedAtts)
+				chatCtx := restartSendCtx(turnCtx, r, msg.AllowDuringRestart)
+				events, err := s.agents.Chat(chatCtx, agentID, msg.Content, "user", validatedAtts)
 				if err != nil {
 					releaseRelay()
-					_ = writeJSON(ctx, conn, map[string]string{
+					errPayload := map[string]string{
 						"type":         "error",
 						"errorMessage": err.Error(),
-					})
+					}
+					if s.isConfirmableRestartErr(err) {
+						errPayload["errorCode"] = "server_restarting"
+						errPayload["errorMessage"] = "server is restarting"
+					}
+					_ = writeJSON(ctx, conn, errPayload)
 					continue
 				}
 				// Chat intentionally survives a WebSocket disconnect. Keep the
@@ -354,11 +361,17 @@ func (s *Server) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 					})
 					continue
 				}
-				if _, err := s.agents.Steer(ctx, agentID, msg.Content); err != nil {
-					_ = writeJSON(ctx, conn, map[string]string{
+				steerCtx := restartSendCtxFromContext(ctx, ctx, msg.AllowDuringRestart)
+				if _, err := s.agents.Steer(steerCtx, agentID, msg.Content); err != nil {
+					errPayload := map[string]string{
 						"type":         "error",
 						"errorMessage": err.Error(),
-					})
+					}
+					if s.isConfirmableRestartErr(err) {
+						errPayload["errorCode"] = "server_restarting"
+						errPayload["errorMessage"] = "server is restarting"
+					}
+					_ = writeJSON(ctx, conn, errPayload)
 				}
 
 			case "abort":
@@ -466,11 +479,17 @@ func (s *Server) streamAgentEvents(
 					})
 					continue
 				}
-				if _, err := s.agents.Steer(ctx, agentID, msg.Content); err != nil {
-					_ = writeJSON(ctx, conn, map[string]string{
+				steerCtx := restartSendCtxFromContext(ctx, ctx, msg.AllowDuringRestart)
+				if _, err := s.agents.Steer(steerCtx, agentID, msg.Content); err != nil {
+					errPayload := map[string]string{
 						"type":         "error",
 						"errorMessage": err.Error(),
-					})
+					}
+					if s.isConfirmableRestartErr(err) {
+						errPayload["errorCode"] = "server_restarting"
+						errPayload["errorMessage"] = "server is restarting"
+					}
+					_ = writeJSON(ctx, conn, errPayload)
 				}
 			}
 			// Ignore other messages while streaming
